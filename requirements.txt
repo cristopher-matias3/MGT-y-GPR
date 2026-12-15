@@ -6,6 +6,7 @@ pyproj
 segyio
 ezdxf
 lxml
+python-docx
 Pillow
 ppigrf
 streamlit>=1.68

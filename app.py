@@ -25,12 +25,6 @@ st.markdown("""
   .conf-alta {color:#1a7f37; font-weight:700;} .conf-media {color:#b7791f; font-weight:700;} .conf-baja {color:#c53030; font-weight:700;}
 </style>""", unsafe_allow_html=True)
 
-st.markdown("""
-<div class="trqi-hero">
-  <span class="trqi-badge">GEOFÍSICA CON DRON</span>
-  <h1>Plataforma de procesamiento GPR + Magnetómetro</h1>
-  <p>Vuelos SkyHub · GPR Zond Aero LF · Magnetómetro Sensys MagDrone R1 → informe técnico Word, DXF, PDF, CSV, replanteo GNSS y KML</p>
-</div>""", unsafe_allow_html=True)
 
 # ------------------------------------------------------------------ estado de sesión
 ss = st.session_state
@@ -94,10 +88,43 @@ def fmt_bytes(n):
 
 
 # ------------------------------------------------------------------ barra lateral
+MODOS = ['🚁 Dron · GPR + Magnetómetro (SkyHub)', '🚶 Georradar terrestre · Leica DS2000']
 with st.sidebar:
     st.markdown('### 🛰️ GPR + Magnetómetro')
-    st.caption('Procesamiento de vuelos SkyHub')
+    st.caption('Procesamiento de prospecciones geofísicas')
+    modo_equipo = st.radio('Equipo', MODOS, key='modo_equipo')
     st.divider()
+    if modo_equipo == MODOS[1]:
+        st.markdown('**Flujo de trabajo**')
+        st.markdown('1. Cargar los puntos topográficos\n2. (Opcional) datos crudos → radargramas\n3. Datos del proyecto\n4. Nombres de trazados e imágenes\n5. **Generar** y descargar')
+        st.divider()
+        if st.button('🗑️ Nuevo proyecto (limpiar todo)', width='stretch', key='limpiar_ds'):
+            shutil.rmtree(ss.work, ignore_errors=True)
+            for k_ in list(ss.keys()): del ss[k_]
+            st.rerun()
+        st.divider()
+        st.caption('El GPR no identifica material, diámetro ni contenido de las cañerías: los nombres deben venir de un letrero, plano o del mandante.')
+
+if modo_equipo == MODOS[1]:
+    st.markdown("""
+<div class="trqi-hero">
+  <span class="trqi-badge">GEORRADAR TERRESTRE</span>
+  <h1>Prospección con georradar Leica DS2000</h1>
+  <p>Puntos topográficos con profundidades o datos crudos (.scan / .pos) → informe técnico Word, DXF con perfiles, PDF resumen, CSV, replanteo GNSS y KML</p>
+</div>""", unsafe_allow_html=True)
+    import pagina_ds2000
+    pagina_ds2000.render(boton_descarga)
+    st.markdown("<div style='text-align:center;color:#8a99ad;font-size:.8rem;margin-top:30px'>Plataforma de procesamiento GPR + magnetómetro</div>", unsafe_allow_html=True)
+    st.stop()
+
+st.markdown("""
+<div class="trqi-hero">
+  <span class="trqi-badge">GEOFÍSICA CON DRON</span>
+  <h1>Plataforma de procesamiento GPR + Magnetómetro</h1>
+  <p>Vuelos SkyHub · GPR Zond Aero LF · Magnetómetro Sensys MagDrone R1 → informe técnico Word, DXF, PDF, CSV, replanteo GNSS y KML</p>
+</div>""", unsafe_allow_html=True)
+
+with st.sidebar:
     st.markdown('**Flujo de trabajo**')
     st.markdown('1. Cargar archivos del SkyHub\n2. Revisar vuelos y antenas\n3. Datos del proyecto\n4. Parámetros (opcional)\n5. **Procesar** y descargar')
     st.divider()

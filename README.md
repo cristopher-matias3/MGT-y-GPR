@@ -1,6 +1,11 @@
 # TRQI-GEO · Plataforma web GPR + Magnetómetro
 
-Plataforma web para procesar vuelos **UgCS SkyHub** con **GPR Zond Aero LF** y/o **magnetómetro Sensys MagDrone R1** y descargar los entregables de la skill `trqi-geo-gpr-magnetometro`:
+Plataforma web con dos modos (selector **Equipo** en la barra lateral):
+
+- **Dron (SkyHub):** vuelos con **GPR Zond Aero LF** y/o **magnetómetro Sensys MagDrone R1**.
+- **Georradar terrestre Leica DS2000** (DS-2000 / Opera Duo): informe en el formato base del Km 42.
+
+En ambos modos se descargan los entregables de la skill `trqi-geo-gpr-magnetometro`:
 
 - Informe técnico Word (formato Metal Torque G-01): solo MAG, solo GPR o integrado
 - DXF con perímetro, líneas, anomalías y perfiles GPR
@@ -16,6 +21,15 @@ Plataforma web para procesar vuelos **UgCS SkyHub** con **GPR Zond Aero LF** y/o
 4. **Procesar y resultados**: registro en vivo, indicadores, mapa por nivel de confianza, tabla filtrable, galería de figuras, avisos de adquisición y descargas.
 
 `Guardar config.json` / `Cargar configuración` permite reutilizar los ajustes de un proyecto.
+
+## Modo georradar terrestre Leica DS2000
+1. **Puntos**: sube el CSV `PUNTO,NORTE,ESTE,COTA,DESCRIPTOR,PROF` (o ingrésalos en la tabla). Descriptores: `PERÍMETRO` (en orden de recorrido), `ANOMALÍA`, `TN` (terreno); cualquier otro nombre es un trazado (cañería). Columnas opcionales: `CONFIANZA`, `TIPO_PROBABLE`, `MOTIVO_CONFIANZA`, `DETALLE`. El botón **Ver ejemplo Km 42** carga el caso base.
+2. **Datos crudos (opcional)**: sube la carpeta `Data` del equipo en .zip (`RAW_*.scan`, `Swath_*.pos`) para generar un radargrama por pasada (600 y 200 MHz) y elegir los que van al informe. El lector se validó con un solo proyecto: confirma ventana y paso en `OperaDuoV2.xml`.
+3. **Proyecto**: portada (sector, solicitante, fecha, personal), datum/zona/EPSG, tipo de cota, velocidad de onda, textos del informe y replanteo.
+4. **Trazados e imágenes**: nombre de cada cañería (el GPR no identifica material ni contenido: el nombre debe venir de letrero, plano o mandante), elementos superficiales, grilla, radargramas, fotos y láminas propias de CAD.
+5. **Generar**: avisos a revisar, resumen de trazados, figuras, tabla, mapa y descargas: informe Word DS2000, DXF con perfiles ×10, PDF resumen A3, CSV de anomalías, CSV de replanteo (anomalías 201…, cañerías 301…), KML y ZIP.
+
+Línea de comandos: `python ds2000/informe_ds2000.py config.json salida` (ejemplo en `ds2000/ejemplo_km42/`).
 
 ## Instalación en Windows
 1. Instala **Python 3.10+** desde python.org (marca *Add Python to PATH*).
@@ -48,7 +62,9 @@ Genera un vuelo de magnetómetro y uno de GPR sintéticos (con objetos enterrado
 
 ## Estructura
 - `app.py`: la plataforma web (Streamlit)
-- `trqigeo/`: motor de procesamiento de la skill (sin cambios)
+- `pagina_ds2000.py`: página del modo DS2000
+- `trqigeo/`: motor de procesamiento de vuelos de la skill (sin cambios)
+- `ds2000/`: scripts del georradar terrestre DS2000 de la skill (informe, salidas, lector de datos crudos y ejemplo Km 42)
 - `geohammer/`: scripts para GeoHammer (marcador de anomalías y Sensor AGL)
 - `tools/generar_datos_prueba.py`: datos sintéticos de prueba
 
