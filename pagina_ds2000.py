@@ -162,7 +162,7 @@ def guardar_upload(uf, carpeta, nombre=None):
 
 
 # ------------------------------------------------------------------ página
-def render(boton_descarga):
+def render(boton_descarga, candado=lambda key=None: True):
     defaults()
     W = os.path.join(ss.work, 'ds2000'); os.makedirs(W, exist_ok=True)
     t1, t2, t3, t4, t5 = st.tabs(['📍 1 · Puntos', '📡 2 · Datos crudos (opcional)', '📝 3 · Proyecto', '🖼️ 4 · Trazados e imágenes', '📊 5 · Generar y resultados'])
@@ -416,6 +416,7 @@ Columnas opcionales: `CONFIANZA`, `TIPO_PROBABLE`, `MOTIVO_CONFIANZA`, `DETALLE`
                     for x in av: st.warning(x)
 
             st.markdown('#### ⬇️ Entregables')
+            candado('candado_ds')
             F = {os.path.basename(p): p for p in glob.glob(os.path.join(sal, '*')) if os.path.isfile(p)}
             z = next((p for n, p in F.items() if n.startswith('Entregables_')), None)
             if z: boton_descarga(st, '📦 Descargar TODO (ZIP)', z, type='primary', width='stretch', key='ds_dl_zip')

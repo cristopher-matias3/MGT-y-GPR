@@ -75,7 +75,48 @@ MIMES = {'.zip': 'application/zip', '.docx': 'application/vnd.openxmlformats-off
          '.png': 'image/png', '.json': 'application/json', '.txt': 'text/plain'}
 
 
+def clave_descarga():
+    """Contraseña de descarga desde los Secrets de Streamlit (DESCARGA_PASSWORD) o la variable de entorno del mismo nombre.
+    Sin contraseña configurada, las descargas quedan libres (uso local)."""
+    try:
+        v = st.secrets.get('DESCARGA_PASSWORD')
+    except Exception:
+        v = None
+    return str(v or os.environ.get('DESCARGA_PASSWORD') or '')
+
+
+def descargas_bloqueadas():
+    return bool(clave_descarga()) and not ss.get('descarga_ok')
+
+
+def candado(key='candado'):
+    """Formulario para desbloquear las descargas. Devuelve True si están disponibles."""
+    import hmac, time
+    if not descargas_bloqueadas(): return True
+    with st.form(key, border=True):
+        st.markdown('🔒 **Las descargas están protegidas.** Ingresa la contraseña para descargar los documentos.')
+        a, b = st.columns([3, 1])
+        pw = a.text_input('Contraseña', type='password', label_visibility='collapsed', placeholder='Contraseña de descarga')
+        ok = b.form_submit_button('Desbloquear', type='primary', width='stretch')
+    if ok:
+        espera = ss.get('descarga_bloqueo_hasta', 0) - time.time()
+        if espera > 0:
+            st.error(f'Demasiados intentos. Espera {int(espera) + 1} s.')
+        elif hmac.compare_digest(pw.encode(), clave_descarga().encode()):
+            ss.descarga_ok = True; ss.descarga_fallos = 0; st.rerun()
+        else:
+            ss.descarga_fallos = ss.get('descarga_fallos', 0) + 1
+            if ss.descarga_fallos >= 5: ss.descarga_bloqueo_hasta = time.time() + 60; ss.descarga_fallos = 0
+            st.error('Contraseña incorrecta.')
+    return False
+
+
 def boton_descarga(st_obj, label, path, **kw):
+    if descargas_bloqueadas():
+        kw.pop('on_click', None)
+        st_obj.button('🔒 ' + label, disabled=True, help='Ingresa la contraseña de descarga para habilitar este botón.',
+                      **{k_: v for k_, v in kw.items() if k_ in ('key', 'width', 'type')})
+        return
     st_obj.download_button(label, leer(path), os.path.basename(path), MIMES.get(os.path.splitext(path)[1].lower(), 'application/octet-stream'),
                            on_click='ignore', **kw)
 
@@ -93,6 +134,12 @@ with st.sidebar:
     st.markdown('### 🛰️ GPR + Magnetómetro')
     st.caption('Procesamiento de prospecciones geofísicas')
     modo_equipo = st.radio('Equipo', MODOS, key='modo_equipo')
+    if clave_descarga():
+        if ss.get('descarga_ok'):
+            st.caption('🔓 Descargas habilitadas en esta sesión.')
+            if st.button('Bloquear descargas', key='bloquear_desc'): ss.descarga_ok = False; st.rerun()
+        else:
+            st.caption('🔒 Descargas protegidas con contraseña.')
     st.divider()
     if modo_equipo == MODOS[1]:
         st.markdown('**Flujo de trabajo**')
@@ -113,7 +160,7 @@ if modo_equipo == MODOS[1]:
   <p>Puntos topográficos con profundidades o datos crudos (.scan / .pos) → informe técnico Word, DXF con perfiles, PDF resumen, CSV, replanteo GNSS y KML</p>
 </div>""", unsafe_allow_html=True)
     import pagina_ds2000
-    pagina_ds2000.render(boton_descarga)
+    pagina_ds2000.render(boton_descarga, candado)
     st.markdown("<div style='text-align:center;color:#8a99ad;font-size:.8rem;margin-top:30px'>Plataforma de procesamiento GPR + magnetómetro</div>", unsafe_allow_html=True)
     st.stop()
 
@@ -416,6 +463,7 @@ with tab_res:
             st.text(open(out['qc_txt'], encoding='utf8').read())
             for fg in out.get('qc_figs', []):
                 if str(fg).endswith('.png'): st.image(fg)
+            candado('candado_qc')
             boton_descarga(st, '⬇️ Descargar QC (zip)', out['zip'], width='stretch')
         else:
             rj = json.load(open(os.path.join(salida, 'resultado.json'), encoding='utf8'))
@@ -431,6 +479,7 @@ with tab_res:
 
             # ---- descargas
             st.markdown('#### ⬇️ Entregables')
+            candado('candado_dron')
             NOMBRES = [('docx', '📄 Informe técnico (Word)'), ('pdf_anom', '🗺️ PDF de anomalías'), ('pdf_perf', '📈 PDF perfiles GPR'),
                        ('dxf', '📐 DXF (AutoCAD / Civil 3D)'), ('csv', '📊 CSV de anomalías'), ('replanteo', '📍 CSV replanteo GNSS (R12i)'),
                        ('kml', '🌍 KML (Google Earth)'), ('qc_txt', '🧪 QC vuelos de prueba')]
