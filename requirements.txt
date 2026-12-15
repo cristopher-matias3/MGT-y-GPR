@@ -8,4 +8,4 @@ ezdxf
 lxml
 Pillow
 ppigrf
-streamlit
+streamlit>=1.68

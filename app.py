@@ -1,5 +1,4 @@
-"""TRQI-GEO · Plataforma web de procesamiento GPR + magnetómetro (SkyHub).
-Torque Ingeniería SpA – Innovación y Desarrollo.
+"""Plataforma web de procesamiento GPR + magnetómetro (SkyHub).
 
 Ejecutar:  streamlit run app.py   (o doble clic en INICIAR.bat)"""
 import os, io, json, glob, shutil, tempfile, zipfile, datetime, traceback
@@ -8,7 +7,7 @@ import streamlit as st
 
 from trqigeo import core, pipeline, run as trun
 
-st.set_page_config(page_title='TRQI-GEO · GPR + Magnetómetro', page_icon='🛰️', layout='wide')
+st.set_page_config(page_title='GPR + Magnetómetro · Procesamiento', page_icon='🛰️', layout='wide')
 
 # ------------------------------------------------------------------ estilo
 st.markdown("""
@@ -28,7 +27,7 @@ st.markdown("""
 
 st.markdown("""
 <div class="trqi-hero">
-  <span class="trqi-badge">TRQI-GEO</span><span class="trqi-badge" style="background:#8ecae6">v1.10</span>
+  <span class="trqi-badge">GEOFÍSICA CON DRON</span>
   <h1>Plataforma de procesamiento GPR + Magnetómetro</h1>
   <p>Vuelos SkyHub · GPR Zond Aero LF · Magnetómetro Sensys MagDrone R1 → informe técnico Word, DXF, PDF, CSV, replanteo GNSS y KML</p>
 </div>""", unsafe_allow_html=True)
@@ -72,6 +71,21 @@ def guardar_subidos(files):
     return n
 
 
+def leer(path):
+    """Contenido diferido para st.download_button: el archivo se lee recién al hacer clic."""
+    return lambda: open(path, 'rb').read()
+
+
+MIMES = {'.zip': 'application/zip', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+         '.pdf': 'application/pdf', '.dxf': 'application/dxf', '.csv': 'text/csv', '.kml': 'application/vnd.google-earth.kml+xml',
+         '.png': 'image/png', '.json': 'application/json', '.txt': 'text/plain'}
+
+
+def boton_descarga(st_obj, label, path, **kw):
+    st_obj.download_button(label, leer(path), os.path.basename(path), MIMES.get(os.path.splitext(path)[1].lower(), 'application/octet-stream'),
+                           on_click='ignore', **kw)
+
+
 def fmt_bytes(n):
     for u in ('B', 'KB', 'MB', 'GB'):
         if n < 1024: return f'{n:.0f} {u}'
@@ -81,8 +95,8 @@ def fmt_bytes(n):
 
 # ------------------------------------------------------------------ barra lateral
 with st.sidebar:
-    st.markdown('### 🛰️ TRQI-GEO')
-    st.caption('Torque Ingeniería SpA · Innovación y Desarrollo')
+    st.markdown('### 🛰️ GPR + Magnetómetro')
+    st.caption('Procesamiento de vuelos SkyHub')
     st.divider()
     st.markdown('**Flujo de trabajo**')
     st.markdown('1. Cargar archivos del SkyHub\n2. Revisar vuelos y antenas\n3. Datos del proyecto\n4. Parámetros (opcional)\n5. **Procesar** y descargar')
@@ -217,7 +231,7 @@ with tab_proy:
 # ================================================================== 3. PARÁMETROS
 SUELOS = {'Arena seca (ε≈4,5)': 4.5, 'Relleno seco (ε≈6)': 6.0, 'Típico (ε=9)': 9.0, 'Húmedo (ε≈12)': 12.0, 'Muy húmedo (ε≈16)': 16.0, 'Personalizado': None}
 with tab_par:
-    st.caption('Los valores por defecto son los del motor TRQI-GEO. Cámbialos solo si el log o la revisión de las figuras lo indica.')
+    st.caption('Los valores por defecto son los del motor de procesamiento. Cámbialos solo si el log o la revisión de las figuras lo indica.')
     g1, g2 = st.columns(2)
     with g1:
         st.markdown('#### 📡 GPR')
@@ -240,7 +254,7 @@ with tab_par:
         st.markdown('#### 🧲 Magnetómetro')
         a, b = st.columns(2)
         offset = a.number_input('Desfase altímetro–sensor (m)', 0.0, 5.0, float(cv('mag.offset_sensor_m', 1.24)), 0.01,
-                                help='Montaje TRQI (MagDrone R1 colgado del M350): 1,24 m.')
+                                help='Distancia vertical entre el altímetro y el sensor (MagDrone R1 colgado del dron: 1,24 m por defecto).')
         fondo = b.selectbox('Fondo', ['mediana', 'plano'], index=0 if cv('mag.fondo', 'mediana') == 'mediana' else 1,
                             format_func=lambda s: 'Mediana móvil por línea' if s == 'mediana' else 'Plano regional (original)')
         a, b = st.columns(2)
@@ -338,7 +352,7 @@ with tab_res:
     with b:
         informe = st.toggle('Generar informe Word', True)
     with c:
-        st.download_button('⬇️ Guardar config.json', json.dumps(cfg, ensure_ascii=False, indent=1), 'config.json', 'application/json', width='stretch')
+        st.download_button('⬇️ Guardar config.json', json.dumps(cfg, ensure_ascii=False, indent=1), 'config.json', 'application/json', on_click='ignore', width='stretch')
 
     if st.button('🚀 Procesar', type='primary', width='stretch', disabled=not activos or bool(errores)):
         salida = os.path.join(ss.work, 'salida_' + datetime.datetime.now().strftime('%H%M%S'))
@@ -375,7 +389,7 @@ with tab_res:
             st.text(open(out['qc_txt'], encoding='utf8').read())
             for fg in out.get('qc_figs', []):
                 if str(fg).endswith('.png'): st.image(fg)
-            st.download_button('⬇️ Descargar QC (zip)', open(out['zip'], 'rb').read(), os.path.basename(out['zip']), width='stretch')
+            boton_descarga(st, '⬇️ Descargar QC (zip)', out['zip'], width='stretch')
         else:
             rj = json.load(open(os.path.join(salida, 'resultado.json'), encoding='utf8'))
             GJ, MJ = rj['gpr_conjuntas'], rj['mag_conjuntas']
@@ -394,11 +408,11 @@ with tab_res:
                        ('dxf', '📐 DXF (AutoCAD / Civil 3D)'), ('csv', '📊 CSV de anomalías'), ('replanteo', '📍 CSV replanteo GNSS (R12i)'),
                        ('kml', '🌍 KML (Google Earth)'), ('qc_txt', '🧪 QC vuelos de prueba')]
             disp = [(k_, n_) for k_, n_ in NOMBRES if k_ in out]
-            st.download_button('📦 Descargar TODO (ZIP)', open(out['zip'], 'rb').read(), os.path.basename(out['zip']), 'application/zip', type='primary', width='stretch')
+            boton_descarga(st, '📦 Descargar TODO (ZIP)', out['zip'], type='primary', width='stretch', key='dl_zip')
             cols = st.columns(4)
             for i, (k_, n_) in enumerate(disp):
                 p = out[k_]
-                cols[i % 4].download_button(n_, open(p, 'rb').read(), os.path.basename(p), width='stretch', key=f'dl_{k_}')
+                boton_descarga(cols[i % 4], n_, p, width='stretch', key=f'dl_{k_}')
             st.caption('En Civil 3D el DXF puede abrir fuera de vista: usa *Zoom Extensión*. Las cotas del replanteo son **elipsoidales**: si el trabajo de la R12i usa geoide, difieren ~30 m (el replanteo en planta no cambia).')
 
             r1, r2, r3, r4, r5 = st.tabs(['🗺️ Mapa', '📋 Tabla de anomalías', '🖼️ Figuras', '✈️ Vuelos y QC', '🧾 Registro'])
@@ -444,7 +458,7 @@ with tab_res:
                 sel = st.selectbox('Figura', figs, format_func=tit)
                 if sel:
                     st.image(sel, width='stretch')
-                    st.download_button('⬇️ Descargar figura', open(sel, 'rb').read(), os.path.basename(sel))
+                    boton_descarga(st, '⬇️ Descargar figura', sel, key='dl_fig')
                 with st.expander('Ver todas en miniatura'):
                     g = st.columns(3)
                     for i, p in enumerate(figs): g[i % 3].image(p, caption=tit(p), width='stretch')
@@ -466,7 +480,7 @@ with tab_res:
                     st.success('Sin avisos de adquisición en el registro.')
             with r5:
                 st.code('\n'.join(ss.log), language=None)
-                st.download_button('⬇️ Descargar registro', '\n'.join(ss.log), 'registro_procesamiento.txt')
-                st.download_button('⬇️ resultado.json', open(os.path.join(salida, 'resultado.json'), 'rb').read(), 'resultado.json')
+                st.download_button('⬇️ Descargar registro', '\n'.join(ss.log), 'registro_procesamiento.txt', 'text/plain', on_click='ignore')
+                boton_descarga(st, '⬇️ resultado.json', os.path.join(salida, 'resultado.json'), key='dl_json')
 
-st.markdown("<div style='text-align:center;color:#8a99ad;font-size:.8rem;margin-top:30px'>TRQI-GEO · Torque Ingeniería SpA – Innovación y Desarrollo</div>", unsafe_allow_html=True)
+st.markdown("<div style='text-align:center;color:#8a99ad;font-size:.8rem;margin-top:30px'>Plataforma de procesamiento GPR + magnetómetro</div>", unsafe_allow_html=True)
