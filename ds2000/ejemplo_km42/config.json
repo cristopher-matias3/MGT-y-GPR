@@ -1,0 +1,35 @@
+{
+ "proyecto": {
+  "sector": "Ruta Minera Km 42",
+  "sector_articulo": "la Ruta Minera Km 42",
+  "solicitante": "Beagle Construcción y Servicios",
+  "fecha": "11-11-2026",
+  "personal": "Cristopher Tapia – Luis González Flores"
+ },
+ "puntos": "puntos.csv",
+ "datum": "SIRGAS-CHILE 2021",
+ "zona": "19 Sur",
+ "cota_tipo": null,
+ "velocidad_m_ns": null,
+ "introduccion": [
+  "En el presente informe se expone la metodología de trabajo aplicada en la prospección geofísica de un perímetro ubicado en la Ruta Minera Km 42, aproximadamente a 2,36 kilómetros al suroeste del Peaje de Ruta 1 de Antofagasta, con un área aproximada de {area}. El sector corresponde al cruce de la cañería enterrada de agua desalinizada con el mineroducto, señalizado en terreno por Minera Escondida Ltda."
+ ],
+ "sector_interes": "El sector de interés corresponde al perímetro señalado en la Ruta Minera Km 42, donde la cañería enterrada de agua desalinizada de 24\" cruza con el mineroducto, junto a una cañería existente superficial.",
+ "demarcacion": "Las cañerías detectadas se demarcaron en terreno con banderas verdes y las anomalías con pintura, indicando su profundidad.",
+ "trazados": {
+  "AGUA DESAL. + FO": {
+   "articulo": "la",
+   "nombre": "cañería de agua desalinizada de 24\" junto a fibra óptica",
+   "etiqueta": "AGUA DESALINIZADA 24\" + FIBRA ÓPTICA"
+  },
+  "MINERODUCTO": {
+   "articulo": "el",
+   "nombre": "mineroducto",
+   "etiqueta": "MINERODUCTO"
+  }
+ },
+ "superficiales": [],
+ "grilla": null,
+ "radargramas": [],
+ "fotos": []
+}
