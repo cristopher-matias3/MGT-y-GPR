@@ -1,0 +1,23 @@
+{
+  "filename": "sensor_agl.py",
+  "display_name": "Altura del sensor (AGL − desfase)",
+  "parameters": [
+    {
+      "name": "altitude-agl-column",
+      "display_name": "Altitude AGL column",
+      "type": "COLUMN_NAME",
+      "default_value": "Altitude AGL",
+      "required": true
+    },
+    {
+      "name": "sensor-offset",
+      "display_name": "Desfase altímetro–sensor (m)",
+      "type": "DOUBLE",
+      "default_value": 1.24,
+      "required": true
+    }
+  ],
+  "templates": [
+    "MagDrone R1"
+  ]
+}

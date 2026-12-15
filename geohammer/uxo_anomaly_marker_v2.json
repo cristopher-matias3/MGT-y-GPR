@@ -1,0 +1,111 @@
+{
+  "filename": "uxo_anomaly_marker_v2.py",
+  "display_name": "UXO Anomaly Marker v2",
+  "parameters": [
+    {
+      "name": "column",
+      "display_name": "Column name",
+      "type": "COLUMN_NAME",
+      "default_value": "TMI_RM",
+      "required": true
+    },
+    {
+      "name": "threshold",
+      "display_name": "Threshold (nT) - TMI peaks",
+      "type": "DOUBLE",
+      "default_value": 5.0,
+      "required": true
+    },
+    {
+      "name": "as-threshold",
+      "display_name": "Threshold (nT/m) - analytic signal",
+      "type": "DOUBLE",
+      "default_value": 2.0,
+      "required": false
+    },
+    {
+      "name": "auto-threshold",
+      "display_name": "Automatic threshold (k x noise)",
+      "type": "BOOLEAN",
+      "default_value": false,
+      "required": false
+    },
+    {
+      "name": "k-sigma",
+      "display_name": "k (noise multiplier)",
+      "type": "DOUBLE",
+      "default_value": 6.0,
+      "required": false
+    },
+    {
+      "name": "analytic-signal",
+      "display_name": "Use analytic signal method",
+      "type": "BOOLEAN",
+      "default_value": false,
+      "required": false
+    },
+    {
+      "name": "window-m",
+      "display_name": "Background window (m)",
+      "type": "DOUBLE",
+      "default_value": 15.0,
+      "required": true
+    },
+    {
+      "name": "min-width-m",
+      "display_name": "Min anomaly width (m)",
+      "type": "DOUBLE",
+      "default_value": 0.3,
+      "required": false
+    },
+    {
+      "name": "pair-m",
+      "display_name": "Max dipole lobe separation (m)",
+      "type": "DOUBLE",
+      "default_value": 4.0,
+      "required": false
+    },
+    {
+      "name": "radius",
+      "display_name": "Min distance between anomalies (m)",
+      "type": "DOUBLE",
+      "default_value": 3.0,
+      "required": true
+    },
+    {
+      "name": "edge-m",
+      "display_name": "Discard at line ends (m)",
+      "type": "DOUBLE",
+      "default_value": 2.0,
+      "required": false
+    },
+    {
+      "name": "exclude-turns",
+      "display_name": "Exclude turns",
+      "type": "BOOLEAN",
+      "default_value": true,
+      "required": false
+    },
+    {
+      "name": "clear-marks",
+      "display_name": "Override existing marks",
+      "type": "BOOLEAN",
+      "default_value": false,
+      "required": false
+    },
+    {
+      "name": "latitude-column",
+      "type": "COLUMN_NAME",
+      "semantic": "Latitude"
+    },
+    {
+      "name": "longitude-column",
+      "type": "COLUMN_NAME",
+      "semantic": "Longitude"
+    }
+  ],
+  "templates": [
+    "MagNIMBUS",
+    "MagDrone R1"
+  ]
+}

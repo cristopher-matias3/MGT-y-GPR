@@ -1,0 +1,11 @@
+numpy
+pandas
+scipy
+matplotlib
+pyproj
+segyio
+ezdxf
+lxml
+Pillow
+ppigrf
+streamlit
