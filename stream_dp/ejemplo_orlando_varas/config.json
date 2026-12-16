@@ -1,0 +1,23 @@
+{
+ "proyecto": {
+  "sector": "Calle Orlando Varas, Antofagasta",
+  "sector_articulo": "calle Orlando Varas, sector centro de la ciudad de Antofagasta",
+  "activo": "Levantamiento Calle Orlando Varas",
+  "solicitante": null,
+  "fecha": "19-05-2026",
+  "personal": "Benjamín Varas Cardenas – Marcelo Cortes Rodríguez"
+ },
+ "datos": "datos.json",
+ "datum": "SIRGAS-CHILE 2021",
+ "zona": "19 Sur",
+ "gnss": "Trimble R12",
+ "areas": [
+  {"nombre": "calzada", "articulo": "la", "vertices": ["V1", "V2", "V3", "V4", "V5", "V6"]},
+  {"nombre": "vereda poniente", "articulo": "la", "vertices": ["V7", "V8", "V9", "V10", "V11", "V12"]}
+ ],
+ "trazados": {"5": {"servicio": "Probable agua"}, "6": {"servicio": "Probable alcantarillado"}},
+ "velocidad_calibrada": false,
+ "camaras_texto": "Las tres cámaras se ubican en la vereda poniente y coinciden con tapas visibles en superficie.",
+ "posicion": "Las coordenadas de los vértices V1 a V12 presentan un desfase aproximado de 3 m al este y 3 m al sur respecto de los perímetros dibujados sobre las pasadas. Debe verificarse la georreferenciación en terreno antes de replantear o excavar.",
+ "ubicacion": null, "grilla": null, "vista_iqmaps": null, "radargramas": [], "fotos": []
+}

@@ -1,9 +1,10 @@
 # TRQI-GEO · Plataforma web GPR + Magnetómetro
 
-Plataforma web con dos modos (selector **Equipo** en la barra lateral):
+Plataforma web con tres modos (selector **Equipo** en la barra lateral):
 
 - **Dron (SkyHub):** vuelos con **GPR Zond Aero LF** y/o **magnetómetro Sensys MagDrone R1**.
 - **Georradar terrestre Leica DS2000** (DS-2000 / Opera Duo): informe en el formato base del Km 42.
+- **Georradar multicanal IDS Stream DP** (uMap / IQMaps): DWG exportado + `.iqproj`, informe en el formato base del Km 42.
 
 En ambos modos se descargan los entregables de la skill `trqi-geo-gpr-magnetometro`:
 
@@ -31,9 +32,20 @@ En ambos modos se descargan los entregables de la skill `trqi-geo-gpr-magnetomet
 
 Línea de comandos: `python ds2000/informe_ds2000.py config.json salida` (ejemplo en `ds2000/ejemplo_km42/`).
 
+## Modo georradar multicanal IDS Stream DP
+1. **Datos**: sube el `.dwg` exportado (polilíneas 3D de tuberías con z = −profundidad, cámaras y puntos COGO V1, V2…) y, si lo tienes, el `.iqproj`. La plataforma cruza ambos (profundidad punto a punto) y muestra los avisos: puntos que faltan, cotas COGO en pies, líneas auxiliares, filtro RTK Fix… Puedes completar la cota de terreno (Z) de cada punto. **Ver ejemplo Orlando Varas** carga el caso de referencia.
+2. **Proyecto**: portada (lo vacío sale «Por completar»), datum, GNSS, velocidad (por defecto la de IQMaps; indica si está calibrada) y textos, incluida la consideración de posición si hay desfase.
+3. **Áreas, servicios e imágenes**: grupos de vértices (p. ej. V1–V6 calzada, V7–V12 vereda), servicio de cada tubería (el color o la capa no son respaldo), ubicación, lámina de pasadas, vista 3D de IQMaps, radargramas y fotos.
+4. **Generar**: avisos (desfase de perímetro, pendientes anómalas, velocidad sin calibrar), tabla de tuberías y descargas: informe Word Stream DP, DXF (planta, 3D y perfiles), PDF resumen, CSV de anomalías, CSV de replanteo (tuberías 301…, cámaras 801…), KML y ZIP.
+
+**Requisito del servidor:** leer el DWG necesita **Node.js y npm** (`packages.txt` los instala en Streamlit Cloud; el `Dockerfile` también). La primera lectura descarga la librería `@mlightcad/libredwg-web` (≈ 12 MB, ~1 min).
+
+Línea de comandos: `python stream_dp/leer_stream.py trabajo --dwg archivo.dwg --iqproj proyecto.iqproj` y `python stream_dp/informe_stream.py trabajo/config.json salida`.
+
 ## Instalación en Windows
 1. Instala **Python 3.10+** desde python.org (marca *Add Python to PATH*).
 2. Doble clic en `INSTALAR.bat` (una sola vez).
+   Para el modo Stream DP instala también **Node.js** (nodejs.org, versión LTS).
 3. Doble clic en `INICIAR.bat` → se abre http://localhost:8501.
 
 Opcional: con **LibreOffice** instalado, el índice del informe sale con números de página.
@@ -63,6 +75,8 @@ Genera un vuelo de magnetómetro y uno de GPR sintéticos (con objetos enterrado
 ## Estructura
 - `app.py`: la plataforma web (Streamlit)
 - `pagina_ds2000.py`: página del modo DS2000
+- `pagina_stream.py`: página del modo Stream DP
+- `stream_dp/`: lector DWG + IQMaps e informe Stream DP de la skill (con el ejemplo Orlando Varas)
 - `trqigeo/`: motor de procesamiento de vuelos de la skill (sin cambios)
 - `ds2000/`: scripts del georradar terrestre DS2000 de la skill (informe, salidas, lector de datos crudos y ejemplo Km 42)
 - `geohammer/`: scripts para GeoHammer (marcador de anomalías y Sensor AGL)

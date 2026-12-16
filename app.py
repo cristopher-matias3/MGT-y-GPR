@@ -129,7 +129,7 @@ def fmt_bytes(n):
 
 
 # ------------------------------------------------------------------ barra lateral
-MODOS = ['🚁 Dron · GPR + Magnetómetro (SkyHub)', '🚶 Georradar terrestre · Leica DS2000']
+MODOS = ['🚁 Dron · GPR + Magnetómetro (SkyHub)', '🚶 Georradar terrestre · Leica DS2000', '🛣️ Georradar multicanal · IDS Stream DP']
 with st.sidebar:
     st.markdown('### 🛰️ GPR + Magnetómetro')
     st.caption('Procesamiento de prospecciones geofísicas')
@@ -141,6 +141,16 @@ with st.sidebar:
         else:
             st.caption('🔒 Descargas protegidas con contraseña.')
     st.divider()
+    if modo_equipo == MODOS[2]:
+        st.markdown('**Flujo de trabajo**')
+        st.markdown('1. Subir el DWG exportado y el .iqproj\n2. Revisar el control cruzado DWG ↔ IQMaps\n3. Datos del proyecto\n4. Áreas, servicios e imágenes\n5. **Generar** y descargar')
+        st.divider()
+        if st.button('🗑️ Nuevo proyecto (limpiar todo)', width='stretch', key='limpiar_sdp'):
+            shutil.rmtree(ss.work, ignore_errors=True)
+            for k_ in list(ss.keys()): del ss[k_]
+            st.rerun()
+        st.divider()
+        st.caption('El color o la capa del DWG no respaldan el servicio de una tubería: debe venir de un plano de redes, letrero o del mandante.')
     if modo_equipo == MODOS[1]:
         st.markdown('**Flujo de trabajo**')
         st.markdown('1. Cargar los puntos topográficos\n2. (Opcional) datos crudos → radargramas\n3. Datos del proyecto\n4. Nombres de trazados e imágenes\n5. **Generar** y descargar')
@@ -151,6 +161,18 @@ with st.sidebar:
             st.rerun()
         st.divider()
         st.caption('El GPR no identifica material, diámetro ni contenido de las cañerías: los nombres deben venir de un letrero, plano o del mandante.')
+
+if modo_equipo == MODOS[2]:
+    st.markdown("""
+<div class="trqi-hero">
+  <span class="trqi-badge">GEORRADAR MULTICANAL</span>
+  <h1>Prospección con georradar IDS Stream DP</h1>
+  <p>Exportación DWG + proyecto IQMaps (.iqproj) → informe técnico Word, DXF con planta, 3D y perfiles, PDF resumen, CSV, replanteo GNSS y KML</p>
+</div>""", unsafe_allow_html=True)
+    import pagina_stream
+    pagina_stream.render(boton_descarga, candado)
+    st.markdown("<div style='text-align:center;color:#8a99ad;font-size:.8rem;margin-top:30px'>Plataforma de procesamiento GPR + magnetómetro</div>", unsafe_allow_html=True)
+    st.stop()
 
 if modo_equipo == MODOS[1]:
     st.markdown("""
