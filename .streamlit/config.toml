@@ -1,0 +1,16 @@
+[server]
+maxUploadSize = 4000
+headless = true
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#1d4e89"
+backgroundColor = "#f7f9fc"
+secondaryBackgroundColor = "#eef2f8"
+textColor = "#0b2545"
+
+[client]
+toolbarMode = "viewer"
