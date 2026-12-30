@@ -198,7 +198,7 @@ def read_kml_polygon(path, epsg):
 def gpr_params(mhz):
     if mhz <= 150:
         return dict(band=(0.02, 0.30), zmax=3.0, zr=(1.0, 1.7), zap=(0.0, 1.6), trim=1.5, rmin=1.3, err=0.30,
-                    bands=[(0.3, 0.6), (0.6, 0.9), (0.9, 1.2), (1.2, 1.6)])
+                    bands=[(0.3, 0.9), (0.6, 1.2), (0.9, 1.5), (1.2, 1.8)])  # ≥ λ/2 (≈ 0,65 m a 75 MHz, ε 9), superpuestos (Conyers y Martínez 2021 §7)
     return dict(band=(0.03, 0.45), zmax=2.5, zr=(0.9, 2.0), zap=(0.0, 1.3), trim=1.0, rmin=1.2, err=0.10,
                 bands=[(0.3, 0.5), (0.5, 0.7), (0.7, 0.9), (0.9, 1.2)])
 
@@ -238,6 +238,7 @@ def process_line(D, gl, dt, t0, prm, v=0.1, dz=0.01, toff=1.0, bg_m=4.8):
     agl = pd.Series(gl['ALT:Altitude'].values).interpolate().bfill().ffill().values
     agl = uniform_filter1d(agl, 9)
     ts_alt = t0 + 2 * agl / C0
+    toff = prm.get('retardo_ns', toff)
     ts = ts_alt + toff; dts = np.zeros(len(tr))
     if prm.get('superficie', 'reflexion') == 'reflexion':
         # superficie = pico de la reflexión del terreno en cada traza (antes de quitar el fondo), buscado
@@ -257,6 +258,7 @@ def process_line(D, gl, dt, t0, prm, v=0.1, dz=0.01, toff=1.0, bg_m=4.8):
         k = int(np.argmax(np.abs(sig) >= 0.5 * np.abs(sig).max())); return float(np.sign(sig[k]))
     wg = max(int(3 / dt), 3)
     gpol = float(np.sign(np.median([_first_lobe(B[i, max(it[i] - wg, 0):it[i] + 2]) for i in range(len(tr))])) or 1.0)
+    if 'zmax_vis' in prm: prm = dict(prm, zmax=prm['zmax_vis'])
     B = B - uniform_filter1d(B, max(int(bg_m / dtr) | 1, 5), axis=0, mode='nearest')
     z = np.arange(0, prm['zmax'], dz); tz = 2 * z / v
     S = np.zeros((len(tr), len(z)))

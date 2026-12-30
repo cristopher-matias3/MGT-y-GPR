@@ -23,7 +23,7 @@ def csv(res, path):
     for m in res['MJ']: rows.append(dict(ID=m['id'], TIPO='MAG CONJUNTA', NORTE=round(m['N'], 3), ESTE=round(m['E'], 3), COTA_TERRENO=round(m['cota_t'], 2), PROF_m=round(m['z'], 2) if np.isfinite(m['z']) else '', COTA_ANOMALIA=round(m['cota_a'], 2) if np.isfinite(m['cota_a']) else '', ERROR_PROF=0.30, COINCIDENCIA=m['gpr'], DETALLE=', '.join(m['ids']) + f" · {m['pp']:.0f} nT p-p" + (f" · campañas {m['rep']}" if m.get('rep') else '')))
     for a in res['A']: rows.append(dict(ID=a['id'], TIPO=('GPR ' + str(a.get('mhz', '')) + ' MHz' if a['tipo'] == 'gpr' else 'MAG') + ' ' + a['fecha'], NORTE=round(a['N'], 3), ESTE=round(a['E'], 3), COTA_TERRENO=round(a['cota_t'], 2), PROF_m=round(a['z'], 2) if np.isfinite(a['z']) else '', COTA_ANOMALIA=round(a['cota_a'], 2) if np.isfinite(a['cota_a']) else '', ERROR_PROF=a['err'], COINCIDENCIA='', DETALLE=f"L{a['line']}" if a['tipo'] == 'gpr' else f"{a['pp']:.0f} nT p-p"))
     for q, r_ in zip(res['GJ'] + res['MJ'] + res['A'], rows):
-        r_['ELEMENTO_LINEAL'] = q.get('lineal', ''); r_['TIPO_PROBABLE'] = q.get('tipo_prob', '')
+        r_['PELIGRO_ELECTRICO'] = q.get('peligro', ''); r_['ELEMENTO_LINEAL'] = q.get('lineal', ''); r_['TIPO_PROBABLE'] = q.get('tipo_prob', '')
         r_['CONFIANZA'] = q.get('confianza', ''); r_['MOTIVO_CONFIANZA'] = q.get('conf_motivo', '')
         if q.get('tipo') == 'mag' or q in res['MJ']:
             r_['MASA_EQ_kg'] = '' if not np.isfinite(q.get('masa', np.nan)) else round(q['masa'], 2)
@@ -69,8 +69,9 @@ def kml(res, path, titulo):
     s.append('</Folder>')
     for L in res.get('LIN', []):
         co = ' '.join('%.8f,%.8f' % ll(e, n) for e, n, _ in L['P']); nom = L.get('nombre', L['id']); zz = L['P'][:, 2]
-        info = tb([('Largo', f"{L['largo']:.1f} m"), ('Profundidad al techo', f"{np.nanmin(zz):.2f}–{np.nanmax(zz):.2f} m"), ('Material', L.get('material', '–'))])
-        s.append(f'<Folder><name>{nom} (interpretada)</name><Placemark><name>{nom}</name><Style><LineStyle><color>ff1f7ae0</color><width>4</width></LineStyle></Style>'
+        info = tb([('Largo', f"{L['largo']:.1f} m"), ('Profundidad al techo', f"{np.nanmin(zz):.2f}–{np.nanmax(zz):.2f} m" if np.isfinite(zz).any() else 'no determinada'), ('Material', L.get('material', '–'))] + ([('PELIGRO', 'Línea eléctrica con corriente: no excavar cerca sin desenergizar')] if L.get('electrico') else []))
+        clin = 'ff0000d0' if L.get('electrico') else 'ff1f7ae0'
+        s.append(f'<Folder><name>{nom} (interpretada)</name><Placemark><name>{nom}</name><Style><LineStyle><color>{clin}</color><width>4</width></LineStyle></Style>'
                  f'<description><![CDATA[{info}]]></description><LineString><tessellate>1</tessellate><coordinates>{co}</coordinates></LineString></Placemark>')
         for k, (e, n, z) in enumerate(L['P'], 1):
             if np.isfinite(z): s.append(pm(f"{z:.2f} m", 'raw', tb([('Punto', f"{L['id']}-P{k:02d}"), ('Norte', f"{n:.3f}"), ('Este', f"{e:.3f}"), ('Prof. techo', f"{z:.2f} m")]), e, n, 1))
@@ -89,7 +90,9 @@ def dxf(res, path):
     P = res['POLY']; msp.add_lwpolyline([tuple(p) for p in P], close=True, dxfattribs={'layer': 'PERIMETRO'})
     for L in res.get('LIN', []):
         lay = 'LINEAL_' + ''.join(ch if ch.isalnum() else '_' for ch in L.get('nombre', L['id']).upper())[:24]
-        doc.layers.add(lay, color=30); doc.layers.add(lay + '_3D', color=30)
+        if lay in doc.layers: lay += '_' + L['id'].replace('-', '_')  # nombres largos que coinciden al truncar (p. ej. dos líneas eléctricas)
+        doc.layers.add(lay, color=1 if L.get('electrico') else 30); doc.layers.add(lay + '_3D', color=30)
+        if L.get('electrico'): txt('PELIGRO ELECTRICO - ' + L['id'], L['P'][0][0], L['P'][0][1] + .6, .4, lay)
         msp.add_lwpolyline([(e, n) for e, n, _ in L['P']], dxfattribs={'layer': lay, 'const_width': 0.08})
         ok = np.isfinite(L['cota_techo'])
         if ok.sum() >= 2: msp.add_polyline3d([(e, n, c) for (e, n, _), c, o in zip(L['P'], L['cota_techo'], ok) if o], dxfattribs={'layer': lay + '_3D'})
@@ -220,10 +223,10 @@ def replanteo(res, path, cfg=None):
         except ValueError: return None
     filas = []
     for m in res['MJ']:
-        d = m['id'] + (f" {m.get('confianza', '')}" if c['confianza'] and m.get('confianza') else '') + (f" COINC {m['gpr']}" if m.get('gpr') else '')
+        d = m['id'] + (f" {m.get('confianza', '')}" if c['confianza'] and m.get('confianza') else '') + (f" COINC {m['gpr']}" if m.get('gpr') else '') + (' PELIGRO ELECTRICO' if m.get('peligro') else '')
         filas.append((num(m['id'], bases['mag_base']), m['N'], m['E'], m['cota_t'], d))
     for g in res['GJ']:
-        d = g['id'] + (f" {g.get('confianza', '')}" if c['confianza'] and g.get('confianza') else '') + (f" COINC {g['mag']}" if g.get('mag') else '') + (f" {g['lineal']}" if g.get('lineal') else '')
+        d = g['id'] + (f" {g.get('confianza', '')}" if c['confianza'] and g.get('confianza') else '') + (f" COINC {g['mag']}" if g.get('mag') else '') + (f" {g['lineal']}" if g.get('lineal') else '') + (' PELIGRO ELECTRICO' if g.get('peligro') else '')
         filas.append((num(g['id'], bases['gpr_base']), g['N'], g['E'], g['cota_t'], d))
     if c['lineales']:
         k = bases['lin_base']

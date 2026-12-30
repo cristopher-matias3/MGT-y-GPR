@@ -1,7 +1,7 @@
 """Uso: python -m trqigeo.run <carpeta_datos> <carpeta_salida> [config.json]
 Genera: informe .docx, DXF con anomalías y perfiles, PDF de anomalías, PDF de perfiles, CSV, CSV de replanteo GNSS, KML y figuras."""
 import sys, os, json, pickle, zipfile, time
-from . import pipeline, figs, outputs, report, qc
+from . import pipeline, figs, outputs, report, qc, informe_campo
 
 def safe(s): return ''.join(c if c.isalnum() or c in ' ._-' else '_' for c in s).strip().replace(' ', '_')
 
@@ -32,6 +32,16 @@ def main(entrada, salida, cfg=None, log=print, informe=True):
     if any(f['tipo'] == 'gpr' for f in res['FD']): out['pdf_perf'] = outputs.pdf_perfiles(res, os.path.join(salida, f'Perfiles_GPR_{base}.pdf'), pie)
     if informe:
         log('Generando informe Word...'); out['docx'] = report.make(res, F, os.path.join(salida, f'Informe_Tecnico_{base}.docx'))
+    if informe and cfg.get('campo') and any(f['tipo'] == 'gpr' for f in res['FD']):
+        log('Generando informe de errores de campo...'); out['campo'] = informe_campo.make(res, F, os.path.join(salida, f'Informe_Errores_Campo_{base}.docx'))
+    if out.get('campo') and os.path.exists(out['campo'][:-5] + '.pdf'): out['campo_pdf'] = out['campo'][:-5] + '.pdf'
+    if informe and cfg.get('informe_cliente', True):
+        log('Generando Informe Entrega Cliente...')
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cliente')); import informe_cliente as IC; IC.LOG.set(log)
+        cfg.setdefault('_raiz', os.getcwd())
+        LC = IC.generar_dron(res, F, os.path.join(salida, f'Informe_Entrega_Cliente_{base}.docx'), dict(out))
+        out['cliente'] = LC[0]
+        if len(LC) > 1: out['lamina'] = LC[1]
     # resumen liviano (JSON) para revisar o continuar el análisis
     import numpy as np
     def clean(d): return {k: (None if isinstance(v, float) and not np.isfinite(v) else v) for k, v in d.items()}

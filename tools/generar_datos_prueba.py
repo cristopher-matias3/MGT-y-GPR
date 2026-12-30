@@ -38,7 +38,7 @@ def comunes(d, fecha):
     h = d.t.values
     out = pd.DataFrame({
         'Time': [f"{int(x // 3600):02d}:{int(x % 3600 // 60):02d}:{x % 60:06.3f}" for x in h],
-        'Latitude': lat, 'Longitude': lon,
+        'Elapsed': np.round((h - h[0]) * 1000), 'Latitude': lat, 'Longitude': lon,
         'Altitude': d['Altitude AGL'].values,
         'Altitude AGL': d['Altitude AGL'].values,
         'Ellipsoidal Height': 38.2 + d['Altitude AGL'].values,
@@ -59,16 +59,18 @@ def dipolo(E, N, z, objs, inc=-23.0, dec=-1.0):
 
 
 def mag(out):
-    ts = '2026-12-01-14-58-10'; hz = 100
+    ts = '2026-12-01-14-58-10'; hz = 250  # el MagDrone R1 muestrea rápido: permite ver los 50 Hz de la red
     d = mision(12, 30, 1.0, 2.0, hz, 2.2, 14 * 3600 + 58 * 60 + 10)
     zs = 38.2 + d['Altitude AGL'].values - 1.24 - 38.2  # sensor colgado 1,24 m bajo el altímetro
-    objs = [(E0 + 8, N0 + 3.2, -0.5, 9000), (E0 + 21, N0 + 7.5, -0.8, 18000), (E0 + 14, N0 + 9.6, -0.3, 4000),
-            (E0 + 25, N0 + 2.1, -1.0, 25000)]
+    objs = [(E0 + 8, N0 + 3.2, -0.5, 450), (E0 + 21, N0 + 7.5, -0.8, 900), (E0 + 14, N0 + 9.6, -0.3, 200),
+            (E0 + 25, N0 + 2.1, -1.0, 1250)]
     tmi = 23150 + 0.02 * (d.E - E0) + dipolo(d.E.values, d.N.values, zs, objs) + rng.normal(0, 0.8, len(d))
+    dx = (d.E - (E0 + 18)) * np.cos(np.radians(10)) - (d.N - N0) * np.sin(np.radians(10))  # cable con corriente que cruza las líneas (rumbo N10°E)
+    tmi = tmi + 25 / (1 + (dx / 1.2) ** 2) * np.sin(2 * np.pi * 50 * d.t)
     df = comunes(d, ts); df['TMI'] = tmi.values if hasattr(tmi, 'values') else tmi
     df['Bx'] = df.TMI * 0.4; df['By'] = df.TMI * 0.1; df['Bz'] = -df.TMI * 0.9
     df.to_csv(os.path.join(out, f'{ts}-sensys.csv'), index=False)
-    p = comunes(d.iloc[::10].reset_index(drop=True), ts); p.to_csv(os.path.join(out, f'{ts}-position.csv'), index=False)
+    p = comunes(d.iloc[::25].reset_index(drop=True), ts); p.to_csv(os.path.join(out, f'{ts}-position.csv'), index=False)
     open(os.path.join(out, f'{ts}-system.log'), 'w').write('ROS_PAYLOADS/SENSYS=true\n')
     return ts
 

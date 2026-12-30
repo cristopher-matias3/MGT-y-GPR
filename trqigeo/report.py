@@ -1,3 +1,4 @@
+from . import electrico
 import os, re, shutil, zipfile, subprocess, json, tempfile, glob
 import numpy as np
 from .core import fmt_masa
@@ -82,6 +83,25 @@ def spacing(d):
     if len(c) < 2: return np.nan
     return float(np.median(np.hypot(*np.diff(c, axis=0).T)))
 
+def control_auto(res, F):
+    """Sección de objetos de control a partir de cfg['control'] = [[nombre, E, N, prof_real|None], ...]."""
+    from matplotlib.path import Path as MP
+    gpr = [f for f in res['FD'] if f['tipo'] == 'gpr']; Aid = {a['id']: a for a in res['A']}; filas = []; tol = res['cfg'].get('control_tol_m', 1.0)
+    for c in res['cfg']['control']:
+        n, e, q = c[:3]; z = c[3] if len(c) > 3 else None; fila = [n, f'{q:.1f}', f'{e:.1f}', f2(z, 1) if z is not None else 'Desconocida']
+        for f in res['FD']:
+            if not MP(res['POLY']).contains_point((e, q)): fila.append('Fuera del área'); continue
+            d = sorted([(float(np.hypot(a['E'] - e, a['N'] - q)), a) for a in res['A'] if a['sensor'] == f['tag']], key=lambda x: x[0])
+            if d and d[0][0] <= tol:
+                j = next((g['id'] for g in res['GJ'] + res['MJ'] if d[0][1]['id'] in g['ids']), d[0][1]['id'])
+                fila.append(f"{j}, a {f2(d[0][0])} m" + (f"; prof. aparente {f2(d[0][1]['z'])} m" if np.isfinite(d[0][1]['z']) else ''))
+            else: fila.append('No detectado')
+        filas.append(fila)
+    w = int(3700 / len(res['FD']))
+    return dict(texto=[f'Las anomalías se compararon con los objetos de control del sitio. Se considera detectado un objeto con una anomalía a menos de {f2(tol,1)} m en planta.'], tit='Comparación con los objetos de control',
+                cab=['OBJETO', 'NORTE', 'ESTE', 'PROF. REAL (m)'] + [(f"{f['mhz']} MHz ({f2(f['agl'],1)} m)" if f['tipo'] == 'gpr' else 'MAG ' + f['fecha'][:5]) for f in res['FD']], filas=filas, W=[2300, 1350, 1250, 1150] + [w] * len(res['FD']),
+                figuras=[(F.get('ventana'), 'Traza mediana de cada vuelo: zonas saturadas, posición del terreno y profundidad de los objetos de control.'), (F.get('control'), 'Objetos de control y anomalías sobre la energía registrada bajo la zona ciega en cada vuelo.')])
+
 def content(D, res, F):
     cfg = res['cfg']; pj = cfg['proyecto']; FD = res['FD']; GJ, MJ, A = res['GJ'], res['MJ'], res['A']
     gpr = [f for f in FD if f['tipo'] == 'gpr']; mag = [f for f in FD if f['tipo'] == 'mag']
@@ -89,7 +109,7 @@ def content(D, res, F):
     area = 0.5 * abs(np.dot(res['POLY'][:, 0], np.roll(res['POLY'][:, 1], 1)) - np.dot(res['POLY'][:, 1], np.roll(res['POLY'][:, 0], 1)))
     ncoin = sum(1 for g in GJ if g['mag']); utm = f"WGS84 UTM {res['zone']} {'Sur' if res['hemi']=='S' else 'Norte'}"
     modo = res.get('modo', 'mixto'); MX = modo == 'mixto'
-    LIN = res.get('LIN', []); linnom = {L['id']: L.get('nombre', L['id']) for L in LIN}
+    LIN = res.get('LIN', []); ELE = [L for L in LIN if L.get('electrico')]; linnom = {L['id']: L.get('nombre', L['id']) for L in LIN}
     def marca(q): return linnom.get(q.get('lineal', ''), '')
     def pl(n, s1, s2): return f"{n} {s1 if n == 1 else s2}"
     def sens(f): return f"GPR Zond Aero LF – antena {f['mhz']} MHz" if f['tipo'] == 'gpr' else 'Magnetómetro Sensys MagDrone R1'
@@ -116,7 +136,8 @@ def content(D, res, F):
     eq.append(['Software', 'UgCS, Python (motor TRQI-GEO), CAD', 'Planificación, procesamiento y dibujo'])
     D.TABLE(['EQUIPO', 'MODELO', 'FUNCIÓN'], eq, [2400, 3200, 4200], 'Equipos utilizados')
     D.H('METODOLOGÍA DE TRABAJOS REALIZADOS')
-    D.P(f"Se establecieron los vértices del área de estudio en coordenadas {utm}. Sobre este perímetro se ejecutaron vuelos con líneas paralelas de azimut ≈ {', '.join(sorted({f"{(f.get('az') if f.get('az') is not None else res['az']) % 180:.0f}°" for f in res['FD']}))}, con seguimiento de terreno controlado por el altímetro del SkyHub. La Tabla siguiente presenta los vértices y la posterior, el resumen de vuelos.")
+    azs = ', '.join(sorted({f"{(f.get('az') if f.get('az') is not None else res['az']) % 180:.0f}°" for f in res['FD']}))
+    D.P(f"Se establecieron los vértices del área de estudio en coordenadas {utm}. Sobre este perímetro se ejecutaron vuelos con líneas paralelas de azimut ≈ {azs}, con seguimiento de terreno controlado por el altímetro del SkyHub. La Tabla siguiente presenta los vértices y la posterior, el resumen de vuelos.")
     D.TABLE(['N°', 'NORTE', 'ESTE', 'DESCRIPTOR'], [[i + 1, f'{n:.3f}', f'{e:.3f}', 'PERÍMETRO'] for i, (e, n) in enumerate(res['POLY'])], [800, 2600, 2600, 2400], f'Vértices del perímetro prospectado ({utm})')
     rows = []
     for f in FD:
@@ -131,6 +152,9 @@ def content(D, res, F):
                      (f"; se corrigió su posición en ΔE = {f2(f['corr'][0])} m, ΔN = {f2(f['corr'][1])} m y Δh = {f2(f['corr'][2])} m" if any(f['corr']) else '') + '.' for f in FD if f in nofijo) +
             " Los desplazamientos horizontales se estimaron correlacionando los mapas de cada vuelo con los de la campaña de referencia, y los verticales igualando la cota del terreno (altura elipsoidal menos altímetro). Cuando un vuelo no tiene rasgos comunes suficientes con la referencia, se corrige solo la cota y su posición horizontal se considera aproximada. En las anomalías conjuntas se adopta la posición de los vuelos de referencia cuando están disponibles.")
     if gpr: D.P(f"Para la conversión tiempo–profundidad del georradar se utilizó una permitividad relativa ε = {f2(cfg['epsilon'],1)} (velocidad {f2(res['v'],3)} m/ns). Las cotas corresponden a alturas elipsoidales (altura elipsoidal RTK del dron menos altura del altímetro).")
+    for f in gpr:
+        for sj in f.get('saltos', []): D.P(f"**Salto de cota RTK.** En el vuelo de las {f['hora']}, a las {sj['desde'][:8]} la altura elipsoidal cambió bruscamente en {f2(-sj['dH'])} m, sin que lo acompañaran el altímetro ni la altura sobre el despegue. Se corrigieron las cotas desde ese instante. Conviene revisar qué ocurrió con la base RTK.")
+    for t in cfg.get('notas_posicion', []): D.P(t)
     D.FIG(F['lineas'], 'Líneas de vuelo por campaña sobre el perímetro prospectado.')
     cobs = [f for f in mag if f.get('cob')]
     if cobs:
@@ -165,6 +189,8 @@ def content(D, res, F):
         D.P(f"Flujo aplicado a cada línea: (1) lectura del registro y asignación de coordenadas a cada traza mediante el log de posición del SkyHub; (2) dewow y filtro pasabanda; (3) remoción de fondo con media móvil de trazas; (4) corrección por altura de vuelo con el altímetro, conversión a profundidad y ganancia. La detección de anomalías combina la reverberación bajo el objeto y el contraste de energía respecto del entorno lateral. Se identificaron **{f['nanom']} anomalías** en {f['nlin']} líneas.")
         if f.get('ventana_corta'):
             D.P(f"**Limitación de profundidad.** La ventana de registro de este vuelo ({f2(f['D'].shape[1]*f['dt'],0)} ns, con el tiempo cero en {f2(f['t0'],0)} ns) y la altura de vuelo ({f2(f['agl'],1)} m) dejan una profundidad útil de solo **≈ {f2(f['zutil'],2)} m** bajo el terreno (ε = {f2(cfg['epsilon'],1)}). La búsqueda de anomalías se limitó a ese intervalo y se descartaron las señales del borde inferior de la ventana, que corresponden al corte del registro y no a objetos. Elementos más profundos no pueden detectarse con estos datos.")
+        if f.get('oculto'):
+            D.P(f"**Zona ciega.** La onda directa satura el receptor y oculta la señal hasta **≈ {f2(f['ciega'],2)} m** bajo el terreno. El intervalo realmente interpretable de este vuelo es de {f2(f['ciega'],2)} a {f2(f['zutil'],2)} m. La reflexión del terreno queda dentro de la saturación, por lo que la superficie se fijó con el altímetro más el retardo de la reflexión ({f2(f['adq']['r'],1)} ns)" + (' medido en los tramos de ascenso y descenso, donde sí es visible.' if f['adq'].get('retardo') is not None else ', valor típico del equipo.') + f"")
         p, k = F['etapas'][f['tag']]; D.FIG(p, f"Etapas del post-proceso GPR, antena {f['mhz']} MHz, línea L{k+1}.")
         for pth, sub in F['rad'][f['tag']]: D.FIG(pth, f"Radargramas procesados, antena {f['mhz']} MHz, líneas L{sub[0]+1} a L{sub[-1]+1} (círculos rojos: anomalías).")
         D.FIG(F['slices'][f['tag']], f"Cortes de profundidad GPR, antena {f['mhz']} MHz.")
@@ -189,8 +215,12 @@ def content(D, res, F):
         txt = L.get('descripcion') or ''
         D.P((txt + ' ' if txt else '') + f"Se trazó en planta con un largo de {f2(L['largo'],1)} m dentro del área prospectada" +
             (f", con la profundidad al techo medida en el cruce de cada línea de vuelo: entre {f2(zf.min())} y {f2(zf.max())} m (mediana {f2(float(np.median(zf)))} m)" if len(zf) else '') +
-            f". Se le {'asocia' if L['n_gpr'] + L['n_mag'] == 1 else 'asocian'} {pl(L['n_gpr'], 'anomalía GPR conjunta', 'anomalías GPR conjuntas')} y {pl(L['n_mag'], 'magnética', 'magnéticas')} (a menos de {f2(L['tol'],1)} m del trazado), que en las tablas se indican como «{L.get('nombre', L['id'])}» y no constituyen objetivos independientes." +
+            ('.' if L.get('electrico') else f". Se le {'asocia' if L['n_gpr'] + L['n_mag'] == 1 else 'asocian'} {pl(L['n_gpr'], 'anomalía GPR conjunta', 'anomalías GPR conjuntas')} y {pl(L['n_mag'], 'magnética', 'magnéticas')} (a menos de {f2(L['tol'],1)} m del trazado), que en las tablas se indican como «{L.get('nombre', L['id'])}» y no constituyen objetivos independientes.") +
             (f" Material: {L['material']}." if L.get('material') else '') + " El diámetro no puede determinarse con estos datos.")
+        if L.get('electrico'):
+            D.P(electrico.aviso(L, cfg)); pq = [q['id'] for q in GJ + MJ if q.get('peligro') == L['id']]
+            if pq: D.P('Anomalías dentro de la franja de seguridad: ' + ', '.join(pq) + '. No deben verificarse con excavación hasta cumplir esas condiciones.')
+            if F.get('elec') and L is ELE[0]: D.FIG(F['elec'], 'Señal de la red eléctrica (50 Hz) registrada por el magnetómetro. La franja oscura y recta marca el cable.')
         D.TABLE(['PUNTO', 'NORTE', 'ESTE', 'COTA TERRENO', 'PROF. TECHO (m)', 'COTA TECHO'],
                 [[f"{L['id']}-P{k:02d}", f"{n:.3f}", f"{e:.3f}", fmt(L['cota_t'][k - 1]), fmt(z) if np.isfinite(z) else '–', fmt(L['cota_techo'][k - 1])] for k, (e, n, z) in enumerate(L['P'], 1)],
                 [1500, 1900, 1800, 1500, 1600, 1500], f"Trazado de {L.get('nombre', L['id']).lower()} interpretada ({utm})", sz=15)
@@ -204,14 +234,14 @@ def content(D, res, F):
             else: D.FIG(fl[i], 'Registro fotográfico del sector.', 12)
     D.H('TABLA DE ANOMALÍAS Y VÉRTICES DEL PERÍMETRO')
     D.P(f"Las tablas siguientes presentan las anomalías conjuntas en el sistema {utm}, con norte, este, cota del terreno, profundidad estimada al techo y cota de la anomalía. El pictograma corresponde al símbolo de los planos; el detalle por campaña se presenta en el Anexo.")
-    err = {'mag': 'magnetometría ±0,30 m', 'gpr': 'GPR de alta frecuencia ±0,10 m; GPR de baja frecuencia ±0,30 m'}.get(modo, 'GPR de alta frecuencia ±0,10 m; GPR de baja frecuencia ±0,30 m; magnetometría ±0,30 m')
+    err = {'mag': 'magnetometría ±0,30 m', 'gpr': f"GPR de alta frecuencia ±{f2(max(0.10, cfg.get('err_min', 0)))} m; GPR de baja frecuencia ±0,30 m"}.get(modo, 'GPR de alta frecuencia ±0,10 m; GPR de baja frecuencia ±0,30 m; magnetometría ±0,30 m')
     D.P(f'**Cotas:** elipsoidales (WGS84) y relativas al sector; se recomienda su control con GNSS en el replanteo. **Error de profundidad:** {err}.', sz=20)
     st = F['st']; ic = F['icons']
     if gpr:
         D.TABLE(['ID', 'PICT.', 'NORTE', 'ESTE', 'COTA TERR.', 'PROF. (m)', 'COTA ANOM.', 'ERROR (m)', 'MHz'] + (['COINC. MAG'] if MX else []) + ['TIPO PROBABLE', 'CONF.'],
                 [[g['id'], D.icon(ic['GJ']), f"{g['N']:.3f}", f"{g['E']:.3f}", fmt(g['cota_t']), fmt(g['z']), fmt(g['cota_a']), f"± {g['err']:.2f}", '+'.join(str(m) for m in g['mhz'])] + ([g['mag'] or '–'] if MX else []) + [g.get('tipo_prob', '–'), g.get('confianza', '–')] for g in GJ],
                 [740, 480, 1080, 990, 740, 620, 740, 660, 540] + ([780] if MX else []) + [1350 if MX else 1750, 620], 'Anomalías GPR conjuntas', sz=14)
-        D.P('TIPO PROBABLE: interpretación según la firma en el radargrama, la respuesta magnética y los elementos lineales detectados (ver anexo de patrones de interpretación); debe validarse con calicatas. CONF.: nivel de confianza (alta, media o baja) según los criterios de la sección «Criterios de interpretación y limitaciones».', sz=16)
+        D.P('TIPO PROBABLE: interpretación según la firma en el radargrama, la respuesta magnética y los elementos lineales detectados; debe validarse con calicatas. CONF.: nivel de confianza (alta, media o baja) según los criterios de la sección «Criterios de interpretación y limitaciones».', sz=16)
     if mag:
         D.TABLE(['ID', 'PICT.', 'NORTE', 'ESTE', 'COTA TERR.', 'PROF. (m)', 'COTA ANOM.', 'nT p-p', 'MASA EQ. (kg)', 'CAMPAÑAS'] + (['COINCIDE GPR'] if MX else []) + ['CONF.'],
                 [[m['id'], D.icon(ic['MJ']), f"{m['N']:.3f}", f"{m['E']:.3f}", fmt(m['cota_t']), ((fmt(m['z']) + (' *' if m['zsrc'] == 'gpr' else '') + (' †' if m.get('z_lim_mag') else '')) if np.isfinite(m['z']) else 'n.d.'), fmt(m['cota_a']), f"{m['pp']:.0f}", fmt_masa(m), m.get('rep', str(len(m['src'])))] + ([(m['gpr'] or '–') + (f" · {marca(m)}" if marca(m) else '')] if MX else []) + [m.get('confianza', '–')] for m in MJ],
@@ -220,6 +250,14 @@ def content(D, res, F):
         (' (†) profundidad de dipolo en el límite del cálculo: la posición es válida, la profundidad es poco confiable y no se calcula masa equivalente.' if any(m.get('z_lim_mag') for m in MJ) else '') +
         ' MASA EQ.: masa equivalente de hierro calculada con la amplitud del dipolo ajustado y la distancia sensor–fuente (|ΔT|·d³, regla empírica usada por GeoHammer); es solo un orden de magnitud: la respuesta depende de la forma, orientación, remanencia y material del objeto, y crece con el cubo de la distancia, por lo que un error de 20 % en la profundidad cambia la masa en ±50–70 %.' +
         (' CAMPAÑAS: número de campañas de magnetometría que detectan la anomalía; «no repetida»: otra campaña pasó a menos de la mitad de la altura de vuelo y no la detectó; «no cubierta»: ninguna línea de la otra campaña pasó suficientemente cerca.' if len(cobs) > 1 else ''), sz=18)
+    if F.get('ventana') and not (cfg.get('seccion_control') or cfg.get('control')): D.FIG(F['ventana'], 'Traza mediana de cada vuelo GPR: zonas saturadas y posición del terreno.')
+    ct = cfg.get('seccion_control') or (control_auto(res, F) if cfg.get('control') else None)
+    if ct:
+        D.H('COMPROBACIÓN CON OBJETOS DE CONTROL', 1)
+        for t in ct['texto']: D.P(t)
+        D.TABLE(ct['cab'], ct['filas'], ct['W'], ct['tit'])
+        for a, pie in ct['figuras']: D.FIG(a, pie)
+        for t in ct.get('cierre', []) + cfg.get('control_cierre', []): D.P(t)
     D.H('FLUJOGRAMA DE TRABAJO'); D.FIG(F['flujo'], 'Flujograma de trabajo.')
     D.H('CONCLUSIONES')
     D.P({'mag': f"El levantamiento magnetométrico realizado en el perímetro definido permitió identificar **{len(MJ)} anomalías magnéticas conjuntas**.",
@@ -229,14 +267,15 @@ def content(D, res, F):
     if GJ + MJ:
         nb = sum(1 for q in GJ + MJ if q.get('confianza') == 'Baja')
         D.P(f"Según los criterios de confianza adoptados, **{len(alta)}** anomalías tienen confianza alta" + (f" ({', '.join(q['id'] for q in alta)})" if alta else '') +
-            f", {sum(1 for q in GJ + MJ if q.get('confianza') == 'Media')} media y {nb} baja. Las de confianza alta son las que se recomienda verificar primero; las de confianza baja no deben descartarse, pero requieren evidencia adicional antes de interpretarse como un elemento específico.")
+            f", {sum(1 for q in GJ + MJ if q.get('confianza') == 'Media')} media y {nb} baja. {'Las de confianza alta son las que se recomienda verificar primero' if alta else 'Las de confianza media son las que se recomienda verificar primero'}; las de confianza baja no deben descartarse, pero requieren evidencia adicional antes de interpretarse como un elemento específico.")
     for L in LIN:
         zf = L['P'][:, 2][np.isfinite(L['P'][:, 2])]; nom = L.get('nombre', L['id'])
         D.P(f"**{L['id']} – {nom}**" + (f" ({L['material']})" if L.get('material') else '') + f": {f2(L['largo'],1)} m dentro del área" +
             (f", techo a {f2(zf.min())}–{f2(zf.max())} m de profundidad (mediana {f2(float(np.median(zf)))} m)" if len(zf) else '') +
-            f". Explica {pl(L['n_gpr'], 'anomalía GPR', 'anomalías GPR')} y {pl(L['n_mag'], 'anomalía magnética', 'anomalías magnéticas')}.")
+            ('.' if L.get('electrico') else f". Explica {pl(L['n_gpr'], 'anomalía GPR', 'anomalías GPR')} y {pl(L['n_mag'], 'anomalía magnética', 'anomalías magnéticas')}."))
+        if L.get('electrico'): D.P(electrico.aviso(L, cfg))
     if LIN:
-        D.P(('Los trazados se entregan' if len(LIN) > 1 else 'El trazado se entrega') + " en el DXF (capa 2D y polilínea 3D a cota de techo) y en el KML para replanteo. Se recomienda confirmar " +
+        D.P(('Los trazados se entregan' if len(LIN) > 1 else 'El trazado se entrega') + " en el DXF (capa 2D y polilínea 3D a cota de techo) y en el KML para replanteo. " + ('**No abrir calicatas dentro de la franja de la línea eléctrica.** Fuera de ella, se' if ELE else 'Se') + " recomienda confirmar " +
             ('sus profundidades' if len(LIN) > 1 else 'su profundidad') + " con una calicata antes de excavar en su entorno; la calicata permite además calibrar la permitividad (ε) usada en todas las profundidades GPR.")
     if MX and LIN:
         libres = [m for m in MJ if m['gpr'] and not m.get('lineal')]
@@ -260,14 +299,14 @@ def content(D, res, F):
         D.P(f"Para futuras campañas se recomienda un espaciado entre líneas igual o menor que la distancia sensor–terreno (≈ {f2(np.median([min(f['cob']['agl'], f['R']['r_ef']) if np.isfinite(f['R'].get('r_ef', np.nan)) else f['cob']['agl'] for f in cobs]),1)} m) y revisar el desfase lateral entre líneas de ida y vuelta, de modo de asegurar cobertura homogénea y repetibilidad entre campañas.")
     cortas = [f for f in gpr if f.get('ventana_corta')]
     if cortas:
-        D.P('En ' + ('el vuelo GPR del ' + cortas[0]['fecha'] if len(cortas) == 1 else 'los vuelos GPR del ' + ', '.join(f['fecha'] for f in cortas)) +
+        D.P('En ' + ('el vuelo GPR del ' + cortas[0]['fecha'] if len(cortas) == 1 else 'los vuelos GPR del ' + ', '.join(sorted({f['fecha'] for f in cortas}))) +
             f" la profundidad útil quedó limitada a ≈ {f2(min(f['zutil'] for f in cortas),2)} m por la configuración de la ventana de registro del georradar. Para futuras campañas se recomienda ampliar el rango de tiempo del zGPR en el SkyHub (TIME_RANGE_PER_SAMPLE / SAMPLE_COUNT) o adelantar el tiempo cero (PULSE_DELAY), de modo de registrar al menos 60–80 ns bajo el terreno.")
     for t in pj.get('conclusiones_extra', []) or []: D.P(t)
     rec = {'mag': 'Se recomienda replantear con GNSS las anomalías conjuntas, priorizando las de mayor amplitud y las confirmadas por más de un método de detección, y ejecutar calicatas o excavaciones controladas para su verificación. La magnetometría detecta solo materiales ferromagnéticos: elementos no metálicos (PVC, HDPE, hormigón sin armadura) no generan anomalía y requieren georradar para su detección.',
            'gpr': 'Se recomienda replantear con GNSS las anomalías conjuntas, priorizando las detectadas por más de una antena o campaña, y ejecutar calicatas o excavaciones controladas que permitirán además calibrar la velocidad de propagación.'}.get(modo,
            'Se recomienda replantear con GNSS las anomalías conjuntas, priorizando las coincidencias GPR–magnetómetro, y ejecutar calicatas o excavaciones controladas que permitirán además calibrar la velocidad de propagación.')
-    D.P('Estas señales no deben ser descartadas, ya que su análisis resulta fundamental para mantener un enfoque preventivo y minimizar el riesgo de daños durante futuras intervenciones. ' + rec)
-    if gpr: D.P('Las profundidades GPR consideran una zona ciega bajo el terreno (≈0,2–0,35 m según antena y altura), por lo que objetos muy superficiales pueden no aparecer en el GPR' + (' y ser detectados solo por el magnetómetro.' if MX else '.'))
+    D.P('Estas señales no deben ser descartadas, ya que su análisis resulta fundamental para mantener un enfoque preventivo y minimizar el riesgo de daños durante futuras intervenciones. ' + rec + (' Toda excavación debe quedar fuera de la franja de la línea eléctrica, o hacerse con el circuito desenergizado y verificado.' if ELE else ''))
+    if gpr: D.P('Las profundidades GPR consideran una zona ciega bajo el terreno (≈ ' + ' y '.join(f2(f['ciega'],2) for f in gpr) + ' m según antena y altura), por lo que objetos muy superficiales pueden no aparecer en el GPR' + (' y ser detectados solo por el magnetómetro.' if MX else '.'))
     D.H('ANEXO – ANOMALÍAS POR CAMPAÑA' + (' Y SENSOR' if MX else ''))
     D.P('Este anexo presenta el detalle de las anomalías detectadas en cada campaña' + (' y por cada sensor' if MX else '') + ', antes de su integración en anomalías conjuntas.')
     D.FIG(F['plano_campana'], 'Ubicación de las anomalías por sensor y campaña.' if MX else 'Ubicación de las anomalías por campaña.')
@@ -286,6 +325,7 @@ def content(D, res, F):
 
 
 def criterios(D, res, F):
+    ELE = [L for L in res.get('LIN', []) if L.get('electrico')]
     cfg = res['cfg']; pj = cfg['proyecto']; FD = res['FD']; GJ, MJ = res['GJ'], res['MJ']; modo = res.get('modo', 'mixto'); MX = modo == 'mixto'
     gpr = [f for f in FD if f['tipo'] == 'gpr']; mag = [f for f in FD if f['tipo'] == 'mag']
     from .confianza import DEF as CDEF
@@ -299,6 +339,8 @@ def criterios(D, res, F):
     D.TABLE(['NIVEL', 'CRITERIO', 'USO RECOMENDADO'], filas, [1100, 5700, 3000], 'Criterios del nivel de confianza de las anomalías conjuntas', sz=15)
     cnt = lambda Q: ', '.join(f"{sum(1 for q in Q if q.get('confianza') == n)} {n.lower()}" for n in ('Alta', 'Media', 'Baja'))
     partes = ([f"GPR: {cnt(GJ)}"] if gpr else []) + ([f"magnetometría: {cnt(MJ)}"] if mag else [])
+    ra = res.get('rep_azar')
+    if ra: D.P(f"**Repetibilidad entre vuelos.** {ra['n']} anomalías se detectan en ambos vuelos a menos de {f2(cfg['dist_union'],1)} m; por azar se esperarían {f2(ra['azar'],1)}. " + ('La repetición supera claramente al azar, por lo que la mayoría corresponde a reflectores reales, aunque alguna puede ser casual.' if ra['p'] < 0.05 else 'La diferencia no es significativa, por lo que las repetidas no se consideran corroboradas.'))
     D.P('Resultado por nivel de confianza — ' + '; '.join(partes) + '. El motivo de cada clasificación se entrega en el CSV (columna MOTIVO_CONFIANZA) y en el KML.')
     DESC = res.get('DESC') or []
     if DESC:
@@ -307,7 +349,7 @@ def criterios(D, res, F):
     lim = []
     if gpr:
         e0 = cfg['epsilon']; ealt = 9.0 if e0 > 12 else 4.5; fct = abs(np.sqrt(e0 / ealt) - 1) * 100
-        lim.append(f"Las profundidades GPR usan ε = {f2(e0,1)}" + (f" ({cfg['epsilon_nota']})" if cfg.get('epsilon_nota') else '') + f", sin calibración en terreno; con ε = {f2(ealt,1)} serían cerca de un {fct:.0f} % {'mayores' if ealt < e0 else 'menores'}. Una calicata, un objeto de control o una grilla de GPR terrestre sobre una anomalía de confianza alta permite calibrarla.")
+        lim.append(f"Las profundidades GPR usan ε = {f2(e0,1)}" + (f" ({cfg['epsilon_nota']})" if cfg.get('epsilon_nota') else '') + f", sin calibración en terreno; con ε = {f2(ealt,1)} serían cerca de un {fct:.0f} % {'mayores' if ealt < e0 else 'menores'}. Una calicata, un objeto de control o una grilla de GPR terrestre sobre una anomalía bien definida permite calibrarla.")
     ec = res.get('eps_curv') or {}
     if gpr and ec.get('n', 0) >= 3:
         lim.append(f"La curvatura de {ec['n']} hipérbolas de objetos enterrados sugiere ε ≈ {f2(ec['med'],1)} (rango intercuartil {f2(ec['p25'],1)}–{f2(ec['p75'],1)}). Con la antena a {f2(np.nanmedian([f['agl'] for f in gpr]),1)} m de altura casi todo el trayecto es aire y esta estimación es solo indicativa; no reemplaza la calibración con calicata.")
@@ -321,11 +363,12 @@ def criterios(D, res, F):
     if sinf: lim.append('Los vuelos del ' + ', '.join(f"{f['fecha']} {f['hora']}" for f in sinf) + ' se hicieron sin base RTK fija; sus coordenadas se corrigieron respecto de la campaña de referencia, y las anomalías detectadas solo en esos vuelos tienen una incertidumbre de posición de ≈ ±1 m.')
     if not cfg.get('perimetro'): lim.append('El perímetro corresponde al rectángulo mínimo que contiene las líneas de vuelo (no se entregó el perímetro de la misión).')
     if not pj.get('descripcion_sector') and not cfg.get('lineales'): lim.append('No se contó con antecedentes del sector (redes existentes, planos, uso histórico); la interpretación se apoya solo en los datos geofísicos.')
+    lim.append(electrico.limitacion(res))
     lim.append('Las cotas son elipsoidales (WGS84) y relativas al sector.')
     D.P('**Supuestos y limitaciones.**')
     for t in lim:
         if t: D.BUL(t)
-    D.P('**Validación recomendada.** Replantear con GNSS las anomalías de confianza alta y ejecutar al menos una calicata para confirmar el tipo de elemento y calibrar la velocidad de propagación; revisar los radargramas de las anomalías principales en el software del fabricante (Prism2) y documentar en terreno cualquier estructura superficial cercana que pueda explicar señales en el borde del área.')
+    D.P('**Validación recomendada.** Replantear con GNSS las anomalías de confianza ' + ('alta' if any(q.get('confianza') == 'Alta' for q in GJ + MJ) else 'media') + ' y ejecutar al menos una calicata para confirmar el tipo de elemento y calibrar la velocidad de propagación; revisar los radargramas de las anomalías principales en el software del fabricante (Prism2) y documentar en terreno cualquier estructura superficial cercana que pueda explicar señales en el borde del área.' + (' Toda excavación debe quedar fuera de la franja de la línea eléctrica, o hacerse con el circuito desenergizado y verificado.' if ELE else ''))
 
 
 PATRONES = [
@@ -342,6 +385,7 @@ PATRONES = [
 ]
 
 def anexo_patrones(D, res, F):
+    if res['cfg'].get('sin_tipo'): return
     D.H('ANEXO – PATRONES DE INTERPRETACIÓN GPR')
     D.P('Cada anomalía GPR se clasifica con un tipo probable a partir de su firma en el radargrama: reverberación bajo el vértice, ancho de la hipérbola, polaridad del pulso respecto de la reflexión del terreno, coherencia lateral del entorno, anomalías vecinas y curvatura de la hipérbola respecto de su tiempo de llegada (distingue un objeto enterrado de uno sobre el terreno, porque la refracción en el suelo hace que un objeto enterrado se vea mucho más cerca de la antena). A estos indicadores se suman la respuesta magnética y la pertenencia a una cañería detectada (hipérbolas alineadas en distintas líneas, a la misma profundidad o con pendiente continua). La tabla resume los patrones de referencia y la figura muestra un ejemplo real de este levantamiento para cada tipo encontrado.')
     D.TABLE(['PATRÓN', 'FIRMA EN EL RADARGRAMA', 'CRITERIO DE CLASIFICACIÓN'], [list(p) for p in PATRONES], [2200, 4700, 2400], 'Patrones de interpretación GPR', sz=15)
@@ -381,11 +425,11 @@ def filtrar_glosario(body, modo):
             if t.text and 'transportar el georradar' in t.text: t.text = t.text.replace('transportar el georradar', 'transportar los sensores')
             if t.text and 'registros GPR' in t.text and 'según el procesamiento' in t.text: t.text = t.text.replace('el procesamiento de los registros GPR', 'el método de estimación (ajuste de dipolo)')
 
-def build(res, F, out_path, pages=None):
+def build(res, F, out_path, pages=None, contenido=None, glosario=None):
     cfg = res['cfg']; pj = cfg['proyecto']
     work = tempfile.mkdtemp(prefix='trqi_doc_')
     with zipfile.ZipFile(TPL) as z: z.extractall(work)
-    D = Doc(work); content(D, res, F)
+    D = Doc(work); (contenido or content)(D, res, F)
     fechas = sorted({f['fecha'] for f in res['FD']}, key=lambda s: s[6:] + s[3:5] + s[:2])
     docp = f'{work}/word/document.xml'; root = etree.fromstring(open(docp, 'rb').read()); body = root.find('w:body', NS); E = list(body)
     q = lambda t: f'{{{W}}}{t}'
@@ -394,12 +438,12 @@ def build(res, F, out_path, pages=None):
         for j, v in mp.items():
             if j < len(ts): ts[j].text = v
     settexts(E[11], {0: pj['titulo']})
-    settexts(E[12], {0: f"{pj['sector']}, {pj['ciudad']} – Campaña{'s' if len(fechas)>1 else ''} {' y '.join(fechas)}"})
+    settexts(E[12], {0: pj['subtitulo'] if pj.get('subtitulo') else f"{pj['sector']}, {pj['ciudad']} – Campaña{'s' if len(fechas)>1 else ''} {' y '.join(fechas)}"})
     settexts(E[13], {0: f"Personal en terreno: {pj['personal']}" if pj.get('personal') else ''})
     fi = pj.get('fecha_informe') or __import__('datetime').date.today().strftime('%d-%m-%Y')
     settexts(E[18], {7: pj.get('version', '1'), 9: pj.get('elaborado') or '–', 10: pj.get('cargo') or '–', 11: fi, 13: pj.get('revisado') or '–', 14: pj.get('cargo_revisado') or '–', 15: '–',
                      17: pj.get('aprobado') or '–', 18: '', 19: pj.get('cargo_aprobado') or '–', 20: '–', 21: ''})
-    settexts(E[20], {4: pj.get('revision', '0'), 5: fi, 6: 'Emisión inicial'})
+    settexts(E[20], {4: pj.get('revision', '0'), 5: fi, 6: pj.get('revision_desc') or 'Emisión inicial'})
     sect = body[-1]
     frag = etree.fromstring(f'<root {NSDECL}>{"".join(D.B)}</root>'.encode())
     for el in list(frag): sect.addprevious(el)
@@ -425,7 +469,14 @@ def build(res, F, out_path, pages=None):
                 f'<w:hyperlink w:anchor="{name}" w:history="1">{D.run(label, sz=20)}<w:r><w:tab/></w:r>{D.run(t, sz=20)}<w:r><w:tab/></w:r>'
                 f'<w:r><w:fldChar w:fldCharType="begin"/><w:instrText xml:space="preserve"> PAGEREF {name} \\h </w:instrText><w:fldChar w:fldCharType="separate"/></w:r>{D.run(pg, sz=20)}<w:r><w:fldChar w:fldCharType="end"/></w:r></w:hyperlink>{last}</w:p>')
     for el in list(etree.fromstring(f'<root {NSDECL}>{toc}</root>'.encode())): sc.append(el)
-    filtrar_glosario(body, res.get('modo', 'mixto'))
+    if glosario:   # glosario propio (informe de cliente): reemplaza los términos de la plantilla, conserva el título y el salto final
+        i0 = next(i for i, el in enumerate(E) if ''.join(el.itertext()).strip() == 'GLOSARIO')
+        for el in E[i0 + 1:-3]: body.remove(el)
+        ant = E[i0]
+        for t, d in glosario:
+            el = etree.fromstring(f'<root {NSDECL}><w:p><w:pPr><w:pStyle w:val="Prrafodelista"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="21"/></w:numPr><w:spacing w:after="100" w:line="264" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr>{D.run(t + ": ", b=True)}{D.run(d)}</w:p></root>'.encode())[0]
+            ant.addnext(el); ant = el
+    else: filtrar_glosario(body, res.get('modo', 'mixto'))
     open(docp, 'wb').write(etree.tostring(root, xml_declaration=True, encoding='UTF-8', standalone=True))
     open(D.rels_p, 'w', encoding='utf8').write(D.rels)
     ct = open(f'{work}/[Content_Types].xml', encoding='utf8').read()
@@ -468,6 +519,9 @@ def toc_pages(docx, entries):
         pat = re.compile(r'^\s*' + re.escape(lab) + r'\.?\s*' + re.escape(t[:15]), re.M | re.I)
         for i, tx in enumerate(txt[2:], 3):
             if pat.search(tx): pages[t] = i; break
+        else:  # número y título separados al extraer el texto
+            for i, tx in enumerate(txt[2:], 3):
+                if any(' '.join(l.split()).upper() == ' '.join(t.split()).upper() for l in tx.split('\n')): pages[t] = i; break
     shutil.rmtree(d, ignore_errors=True); return pages
 
 def make(res, F, out_path):

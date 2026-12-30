@@ -1,14 +1,17 @@
 # TRQI-GEO · Plataforma web GPR + Magnetómetro
 
+Motor: skill `trqi-geo-gpr-magnetometro` **v1.13.0** (ver *Novedades* al final).
+
 Plataforma web con tres modos (selector **Equipo** en la barra lateral):
 
 - **Dron (SkyHub):** vuelos con **GPR Zond Aero LF** y/o **magnetómetro Sensys MagDrone R1**.
 - **Georradar terrestre Leica DS2000** (DS-2000 / Opera Duo): informe en el formato base del Km 42.
 - **Georradar multicanal IDS Stream DP** (uMap / IQMaps): DWG exportado + `.iqproj`, informe en el formato base del Km 42.
 
-En ambos modos se descargan los entregables de la skill `trqi-geo-gpr-magnetometro`:
+En los tres modos se descargan los entregables de la skill `trqi-geo-gpr-magnetometro`:
 
 - Informe técnico Word (formato Metal Torque G-01): solo MAG, solo GPR o integrado
+- **Informe Entrega Cliente** (Word): contenido para el mandante, y lámina A3 en PDF con la planta del DXF
 - DXF con perímetro, líneas, anomalías y perfiles GPR
 - PDF de anomalías y PDF de perfiles GPR
 - CSV de anomalías (coordenadas, cotas, profundidades, tipo probable, confianza, masa equivalente)
@@ -18,7 +21,7 @@ En ambos modos se descargan los entregables de la skill `trqi-geo-gpr-magnetomet
 ## Flujo en la plataforma
 1. **Datos de vuelo**: arrastra los archivos (`*-position.csv`, `*-system.log`, `*-gpr-0.sgy`, `*-sensys.csv`, o un `.zip`). Se agrupan por la marca de fecha-hora del nombre. Confirma la antena de cada vuelo GPR (75 / 100 / 300 MHz), la base RTK fija y, si hace falta, la corrección dE/dN/dH.
 2. **Proyecto**: sector, ciudad, personal, firmas, código del documento, contexto del sector, perímetro (automático, KML de UgCS o vértices) y fotos de terreno.
-3. **Parámetros**: ε (por tipo de suelo), superficie GPR, cañerías automáticas o manuales, parámetros del magnetómetro (desfase altímetro–sensor 1,24 m por defecto), confianza y numeración del replanteo.
+3. **Parámetros**: ε (por tipo de suelo), superficie GPR, cañerías automáticas o manuales, búsqueda de cables con corriente, objetos de control, informe de errores de campo, guía de suelos, parámetros del magnetómetro (desfase altímetro–sensor 1,24 m por defecto), confianza y numeración del replanteo.
 4. **Procesar y resultados**: registro en vivo, indicadores, mapa por nivel de confianza, tabla filtrable, galería de figuras, avisos de adquisición y descargas.
 
 `Guardar config.json` / `Cargar configuración` permite reutilizar los ajustes de un proyecto.
@@ -33,7 +36,7 @@ En ambos modos se descargan los entregables de la skill `trqi-geo-gpr-magnetomet
 Línea de comandos: `python ds2000/informe_ds2000.py config.json salida` (ejemplo en `ds2000/ejemplo_km42/`).
 
 ## Modo georradar multicanal IDS Stream DP
-1. **Datos**: sube el `.dwg` exportado (polilíneas 3D de tuberías con z = −profundidad, cámaras y puntos COGO V1, V2…) y, si lo tienes, el `.iqproj`. La plataforma cruza ambos (profundidad punto a punto) y muestra los avisos: puntos que faltan, cotas COGO en pies, líneas auxiliares, filtro RTK Fix… Puedes completar la cota de terreno (Z) de cada punto. **Ver ejemplo Orlando Varas** carga el caso de referencia.
+1. **Datos**: sube la carpeta `Survey_…` en .zip junto al `.iqproj` para verificar si cada punto es un reflejo del **suelo o del aire** (`leer_crudo.py`). Sin esa verificación el informe lo advierte; si una tubería es onda aérea, hay que excluirla para emitir. Sube también el `.dwg` exportado (polilíneas 3D de tuberías con z = −profundidad, cámaras y puntos COGO V1, V2…) y, si lo tienes, el `.iqproj`. La plataforma cruza ambos (profundidad punto a punto) y muestra los avisos: puntos que faltan, cotas COGO en pies, líneas auxiliares, filtro RTK Fix… Puedes completar la cota de terreno (Z) de cada punto. **Ver ejemplo Orlando Varas** carga el caso de referencia.
 2. **Proyecto**: portada (lo vacío sale «Por completar»), datum, GNSS, velocidad (por defecto la de IQMaps; indica si está calibrada) y textos, incluida la consideración de posición si hay desfase.
 3. **Áreas, servicios e imágenes**: grupos de vértices (p. ej. V1–V6 calzada, V7–V12 vereda), servicio de cada tubería (el color o la capa no son respaldo), ubicación, lámina de pasadas, vista 3D de IQMaps, radargramas y fotos.
 4. **Generar**: avisos (desfase de perímetro, pendientes anómalas, velocidad sin calibrar), tabla de tuberías y descargas: informe Word Stream DP, DXF (planta, 3D y perfiles), PDF resumen, CSV de anomalías, CSV de replanteo (tuberías 301…, cámaras 801…), KML y ZIP.
@@ -77,9 +80,22 @@ Genera un vuelo de magnetómetro y uno de GPR sintéticos (con objetos enterrado
 - `pagina_ds2000.py`: página del modo DS2000
 - `pagina_stream.py`: página del modo Stream DP
 - `stream_dp/`: lector DWG + IQMaps e informe Stream DP de la skill (con el ejemplo Orlando Varas)
-- `trqigeo/`: motor de procesamiento de vuelos de la skill (sin cambios)
+- `bloque_cliente.py`: formulario del Informe Entrega Cliente, común a los tres modos
+- `cliente/`: generador del Informe Entrega Cliente de la skill
+- `trqigeo/`: motor de procesamiento de vuelos de la skill
 - `ds2000/`: scripts del georradar terrestre DS2000 de la skill (informe, salidas, lector de datos crudos y ejemplo Km 42)
 - `geohammer/`: scripts para GeoHammer (marcador de anomalías y Sensor AGL)
 - `tools/generar_datos_prueba.py`: datos sintéticos de prueba
 
 La detección es automática: la interpretación de elementos lineales y la depuración de falsos positivos deben ser revisadas por un especialista.
+
+## Novedades de la v1.13.0 (desde la v1.10.3)
+- **Cables eléctricos con corriente:** el magnetómetro busca la señal de la red (50 Hz). Si hay un cable, sale en rojo en planos, DXF y KML, con aviso de peligro y las anomalías cercanas marcadas. Que no se detecte **no significa que no exista**.
+- **Informe Entrega Cliente** en los tres modos: ortofoto de fondo, hallazgos, comparación con un levantamiento anterior y verificación en terreno.
+- **Control de adquisición GPR:** zona muerta, terreno oculto por la saturación, frecuencia de la antena y saltos de cota RTK. La superficie automática cambia sola a altímetro + retardo.
+- **Informe de errores de campo** (Word; en PDF si el servidor tiene LibreOffice) y **guía de reconocimiento de suelos**.
+- **Objetos de control:** tabla y figuras que comparan lo real con lo detectado.
+- **Stream DP:** lectura de los datos crudos `Survey_…` y prueba suelo/aire.
+- **Correcciones de la plataforma:** «Aplicar config» funciona en DS2000 y Stream DP. La configuración de Streamlit está ahora en `.streamlit/` (con punto): se aplican el tema y el límite de subida de 4.000 MB.
+
+Diferencias con el código de la skill: `trqigeo/report.py` y `outputs.py` evitan una sintaxis exclusiva de Python 3.12; `adquisicion.py` acepta `position.csv` sin la columna `Elapsed`; `outputs.py` ya no falla en el DXF cuando hay dos cables; los avisos del informe de cliente llegan al registro de la página.

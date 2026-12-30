@@ -13,7 +13,7 @@ from salidas_ds2000 import asc, limpio, epsg, PdfPages, escape, zipfile
 
 DEF = {'datum': 'SIRGAS-CHILE 2021', 'zona': '19 Sur', 'epsg': None, 'areas': [], 'trazados': {}, 'gnss': None, 'velocidad_m_ns': None, 'velocidad_calibrada': False, 'margen_v': 0.2,
        'introduccion': [], 'sector_interes': '', 'metodologia_extra': [], 'conclusiones_extra': [], 'consideraciones_extra': [], 'posicion': None, 'ubicacion': None, 'grilla': None, 'vista_iqmaps': None,
-       'radargramas': [], 'fotos': [], 'camaras_texto': '', 'pendiente_aviso': 10, 'replanteo': {}, 'vista_3d': [35, -62]}
+       'radargramas': [], 'fotos': [], 'camaras_texto': '', 'pendiente_aviso': 10, 'replanteo': {}, 'vista_3d': [35, -62], 'crudo': None, 'onda_aerea': None}
 r2 = lambda z: f'{z+1e-6:.2f}'
 rc = lambda z: r2(z).replace('.', ',')
 fem = lambda n: 'un' if n == 1 else num(n, True)
@@ -26,11 +26,19 @@ def cargar(cj):
     p['fecha'] = p.get('fecha') or iq.get('fecha')
     for k in ('solicitante', 'fecha', 'personal'):
         if not p.get(k): p[k] = 'Por completar'; av.append(f'Falta proyecto.{k}: quedó «Por completar» en la portada')
+    if cfg['crudo']:                     # grilla y radargramas generados por leer_crudo.py
+        c = json.load(open(ab(cfg['crudo']), encoding='utf-8')); [cfg.update({k: c[k]}) for k in ('grilla', 'radargramas') if not cfg[k]]
     for k in ('ubicacion', 'grilla', 'vista_iqmaps'): cfg[k] = ab(cfg[k])
     for k in ('radargramas', 'fotos'): cfg[k] = [{**x, 'archivo': ab(x['archivo'])} for x in cfg[k]]
     cfg['v'] = cfg['velocidad_m_ns'] or iq.get('velocidad_m_ns'); cfg['iq'] = iq
     if not cfg['v']: av.append('No se conoce la velocidad de propagación: pedirla')
     elif not cfg['velocidad_calibrada']: av.append(f"Velocidad {cfg['v']} m/ns sin calibrar: el informe la declara con ±{cfg['margen_v']*100:.0f} %")
+    mal = [t for t in D['tuberias'] if 2*sum(q.get('origen') == 'aire' for q in t['puntos']) >= len(t['puntos'])]
+    if mal and cfg['onda_aerea'] != 'excluir': raise SystemExit(f"DETENIDO: las tuberías {', '.join(str(t['id']) for t in mal)} son reflejos de onda aérea (leer_crudo.py), no tuberías enterradas. Muéstrale la verificación al usuario. Para emitir solo con el resto: \"onda_aerea\": \"excluir\".")
+    if mal:
+        D['tuberias'] = [t for t in D['tuberias'] if t not in mal]; av.append(f'Se excluyeron {len(mal)} tuberías por ser onda aérea')
+        if not D['tuberias']: raise SystemExit('No queda ninguna tubería tras excluir la onda aérea: es un informe de resultado negativo; acordar el texto con el usuario.')
+    if not any(q.get('origen') for t in D['tuberias'] for q in t['puntos']): av.append('Sin verificación con datos crudos: no se sabe si los puntos son reflejos del suelo o del aire. Pedir la carpeta Survey')
     T = D['tuberias']; X = [q for t in T for q in t['puntos']]
     if not X: raise SystemExit('datos.json no tiene puntos de tubería')
     for t in T:
@@ -312,7 +320,15 @@ def main():
     S = [j(f"Anomalias{'_Perfiles' if F['perf'] else ''}_{base}.dxf"), j(f'Anomalias_{base}.pdf'), j(f'Anomalias_{base}.csv'), j(f'Replanteo_{base}.csv'), j(f'Anomalias_{base}.kml')]
     s_dxf(D, AR, cfg, S[0]); s_pdf(D, AR, cfg, F, S[1]); s_csv(D, cfg, S[2]); s_rep(D, cfg, S[3]); s_kml(D, AR, cfg, S[4]); z = j(f'Entregables_{base}.zip')
     with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED) as q: [q.write(i, os.path.basename(i)) for i in [out, *S]]
-    print('Archivos:', *[os.path.basename(i) for i in [out, *S, z]], sep='\n  '); [print(f"  {t['nombre']}: {len(t['puntos'])} puntos, {t['L']:.2f} m, azimut {t['az']:.0f}, pendiente media {t['pend']:.0f} %") for t in T]; [print(f"  {a['nombre']}: {a['m2']:.1f} m2") for a in AR]; [print('AVISO:', a) for a in av]
+    oc = None
+    if cfg.get('informe_cliente', True):                    # Informe Entrega Cliente (cliente/informe_cliente.py)
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cliente')); import informe_cliente as IC
+        oc = j(f'Informe_Entrega_Cliente_StreamDP_{base}.docx'); raiz = os.path.dirname(os.path.abspath(sys.argv[1]))
+        C = IC.desde_stream(D, AR, cfg, F, raiz, dict(zip(['informe', 'dxf', 'pdf', 'csv', 'rep', 'kml'], [out, *S])), sys.modules[__name__])
+        LC = IC.generar_km42(C, oc, {**cfg['proyecto'], 'activo': cfg['proyecto'].get('activo', 'Prospección ' + cfg['proyecto']['sector'])}, 'Georradar IDS Stream DP', (cfg.get('cliente') or {}).get('encabezado') or 'INFORME ENTREGA CLIENTE STREAM DP',
+                        f"Informe Entrega Cliente - Prospección con Georradar IDS Stream DP - {cfg['proyecto']['sector']}")
+        with zipfile.ZipFile(z, 'a', zipfile.ZIP_DEFLATED) as q: [q.write(x, os.path.basename(x)) for x in LC]
+    print('Archivos:', *[os.path.basename(i) for i in [out, *(LC if oc else []), *S, z]], sep='\n  '); [print(f"  {t['nombre']}: {len(t['puntos'])} puntos, {t['L']:.2f} m, azimut {t['az']:.0f}, pendiente media {t['pend']:.0f} %") for t in T]; [print(f"  {a['nombre']}: {a['m2']:.1f} m2") for a in AR]; [print('AVISO:', a) for a in av]
 
 
 if __name__ == '__main__': main()

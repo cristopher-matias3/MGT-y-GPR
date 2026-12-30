@@ -1,13 +1,14 @@
 import os, json, pickle, string
 import numpy as np
-from . import core, qc, lineal, clasif, confianza
+from . import core, qc, lineal, clasif, confianza, adquisicion
+from . import electrico
 
 DEFAULT = dict(
     proyecto=dict(titulo='INFORME TÉCNICO DE PROSPECCIÓN GEOFÍSICA CON MAGNETÓMETRO Y GPR AEROTRANSPORTADO',
                   encabezado='INFORME TÉCNICO GPR Y MAGNETÓMETRO', sector='Sector de estudio', ciudad='Antofagasta',
                   codigo='IT-01 V.1 Rev.0', personal='', elaborado='', cargo='Innovación y Desarrollo',
                   revisado='', cargo_revisado='', aprobado='', cargo_aprobado='', fecha_informe='', descripcion_sector=''),
-    epsilon=9.0, perimetro=None, vuelos={}, fotos=None, dist_union=1.6, max_lineas_radargrama=None, min_lineas=2, lineales=[], superficie='reflexion', auto_lineales=True, lineal={}, replanteo={},
+    epsilon=9.0, perimetro=None, vuelos={}, fotos=None, dist_union=1.6, max_lineas_radargrama=None, min_lineas=2, lineales=[], superficie='auto', auto_lineales=True, lineal={}, electrico={}, replanteo={},
     mag=dict(fondo='mediana', ventana_m=15.0, umbral_sigma=3.0, min_pp_nT=2.0, k_linea=6.0, confirmar=True, sep_m=2.0, offset_sensor_m=0.0))
 
 def load_config(path_or_dict):
@@ -47,12 +48,21 @@ def run(cfg, entrada, salida, log=print):
         f['corr'] = (dE, dN, dH); f['rtk_fijo'] = bool(ov.get('rtk_fijo', True))
         if f['tipo'] == 'gpr':
             D, g, dt, t0, epsg, az_f, p = core.load_gpr(f, epsg, ov.get('azimut')); g = corr(g); p = corr(p)  # rumbo propio de cada vuelo
+            if ov.get('t0_muestra') is not None: t0 = float(ov['t0_muestra']) * dt
+            sal = ov['saltos_dH'] if 'saltos_dH' in ov else (adquisicion.saltos_rtk(p) if cfg.get('corregir_saltos', True) else [])
+            for sj in sal: log(f"  ⚠ GPR {f['fecha']} {f['hora']}: salto de cota RTK a las {sj['desde'][:8]} ({-sj['dH']:+.2f} m); se corrige desde ese instante. Revisar la base RTK.")
+            f['saltos'] = sal
+            def salto(df):  # salto de cota RTK a mitad de vuelo
+                for sj in sal:
+                    k = df['Time'].astype(str) >= sj['desde']; df.loc[k, 'Ellipsoidal Height'] = df.loc[k, 'Ellipsoidal Height'] + sj['dH']
+                return df
+            g = salto(g); p = salto(p)
             az = az if az is not None else az_f
             if int(g.line.max()) + 1 < cfg.get('min_lineas', 2):
                 QC.append(qc.flight_qc(f, int(g.line.max()) + 1, epsg)); log(f"  GPR {f['fecha']} {f['hora']}: {int(g.line.max()) + 1} líneas → vuelo de prueba, se excluye (ver QC)"); continue
             mhz = ov.get('antena_mhz') or core.guess_antenna(D, dt, float(np.nanmedian(g['ALT:Altitude'])) if 'ALT:Altitude' in g else None)
             f['antena_estimada'] = not ov.get('antena_mhz')
-            FD.append(dict(f, D=D, g=g, dt=dt, t0=t0, pos=p, az=az_f, mhz=int(mhz), prm=dict(core.gpr_params(mhz), superficie=cfg.get('superficie', 'reflexion')), ntr=len(D)))
+            FD.append(dict(f, D=D, g=g, dt=dt, t0=t0, pos=p, az=az_f, mhz=int(mhz), prm=dict(core.gpr_params(mhz), superficie='reflexion' if cfg.get('superficie', 'auto') == 'auto' else cfg['superficie'], **{k: ov[k] for k in ('retardo_ns', 'zmax_vis') if k in ov}), ntr=len(D)))
             if any(f['corr']) or not f['rtk_fijo']: log(f"  GPR {f['fecha']} {f['hora']}: posición corregida dE={dE:+.2f} dN={dN:+.2f} dH={dH:+.2f} m" + ('' if f['rtk_fijo'] else ' (vuelo sin base RTK fija)'))
             log(f"  GPR {f['fecha']} {f['hora']}: {len(D)} trazas, antena {mhz} MHz{'' if ov.get('antena_mhz') else ' (estimada)'}, {g.line.max()+1} líneas")
         else:
@@ -96,17 +106,30 @@ def run(cfg, entrada, salida, log=print):
     for fd in FD:
         if fd['tipo'] == 'gpr':
             prm = fd['prm']; L = {}
+            q = fd['adq'] = adquisicion.medir(fd, fd['D'], fd['g'], fd['pos'], fd['dt'], fd['t0'], fd['mhz'], v)
+            if 'retardo_ns' in prm: q['r'] = prm['retardo_ns']; q['t_terreno'] = q['t0'] + 2 * q['h'] / core.C0 + q['r']; q['oculto'] = q['t_terreno'] < q['t_sat']
+            fd['oculto'] = q['oculto']
+            if q['oculto']:
+                log(f"  {fd['tag']}: ⚠ terreno oculto por la saturación: llega a {q['t_terreno']:.1f} ns y el receptor satura hasta {q['t_sat']:.1f} ns (zona muerta {q['zm']:.1f} ns)."
+                    + (' Superficie = altímetro + retardo ' + (f"{q['r']:.1f} ns medido en {q['n_ret']} trazas de ascenso/descenso" if q['retardo'] is not None and 'retardo_ns' not in prm else f"{q['r']:.1f} ns") if cfg.get('superficie', 'auto') == 'auto' else ''))
+                if cfg.get('superficie', 'auto') == 'auto': prm['superficie'] = 'altimetro'; prm.setdefault('retardo_ns', q['r'])
+            if q['f_med']:
+                b0, b1 = adquisicion.BANDA.get(fd['mhz'], (0.5 * fd['mhz'], 2 * fd['mhz']))
+                q['banda_ok'] = b0 <= q['f_med'] <= b1
+                log(f"  {fd['tag']}: frecuencia medida ≈ {q['f_med']:.0f} MHz" + ('' if q['banda_ok'] else f"  ⚠ fuera de la banda de una antena de {fd['mhz']} MHz ({b0:.0f}–{b1:.0f}): confirmar qué dipolos se montaron"))
             for l, gl in fd['g'][fd['g'].line >= 0].groupby('line'):
                 if len(gl) < 30: continue
                 L[int(l)] = core.process_line(fd['D'], gl, fd['dt'], fd['t0'], prm, v=v)
             fd['L'] = L
             fd['agl'] = float(np.nanmedian(np.concatenate([x['agl'] for x in L.values()])))
             dts = np.concatenate([x['dts'] for x in L.values()]); fd['dts'] = float(np.median(dts))
-            if cfg.get('superficie', 'reflexion') == 'reflexion':
+            if prm['superficie'] == 'reflexion':
                 log(f"  {fd['tag']}: superficie por reflexión del terreno: llega {fd['dts']:+.1f} ns respecto de lo predicho por altímetro + tiempo cero"
                     + (" (diferencia grande: se corrige el sesgo de profundidad que daría el altímetro)" if abs(fd['dts']) > 2 else ''))
             fd['zutil'] = core.depth_window(L)
             fd['ventana_corta'] = fd['zutil'] < 1.5
+            fd['ciega'] = float(np.median(np.concatenate([x['blind'] for x in L.values()])))
+            log(f"  {fd['tag']}: zona ciega por saturación hasta {fd['ciega']:.2f} m; fin útil {fd['zutil']:.2f} m")
             if fd['ventana_corta']:
                 log(f"  {fd['tag']}: ⚠ ventana de registro corta: profundidad útil ≈ {fd['zutil']:.2f} m bajo el terreno (registro de {fd['D'].shape[1]*fd['dt']:.0f} ns con tiempo cero en {fd['t0']:.0f} ns; aire ≈ {2*fd['agl']/0.2998:.0f} ns). "
                     "Se limita la búsqueda a esa profundidad; revisar TIME_RANGE_PER_SAMPLE / SAMPLE_COUNT / PULSE_DELAY del zGPR en el SkyHub.")
@@ -138,6 +161,11 @@ def run(cfg, entrada, salida, log=print):
                 log(f"  {fd['tag']}: espaciado real {c['sp_min']:.1f}–{c['sp_max']:.1f} m (mediana {c['sp_med']:.1f}), desfase ida/vuelta ±{c['alt']:.2f} m, "
                     f"{100*c['frac']:.0f}% del área a > {c['lim']:.2f} m de una línea" + ('' if c['ok'] else f"  ⚠ espaciado máximo > altura ({c['agl']:.1f} m)"))
             log(f"  {fd['tag']}: {len(P)} anomalías magnéticas (I={inc:.0f}°, D={dec:.0f}°; fondo {mc['fondo']}, ruido {R['ruido']:.2f} nT, {len(R['lc'])} detecciones en línea)")
+    # datos con el terreno oculto y ventana estrecha: no sostienen tipo de objeto ni confianza alta
+    Gf = [fd for fd in FD if fd['tipo'] == 'gpr']; estrecha = [fd for fd in Gf if fd.get('oculto') and fd['zutil'] - fd['ciega'] < 0.9]
+    if Gf and len(estrecha) == len(Gf):
+        for k, val in (('sin_tipo', True), ('conf_max', 'Media'), ('err_min', 0.3)): cfg.setdefault(k, val)
+        log('  ⚠ Terreno oculto y ventana estrecha en todos los vuelos GPR: sin clasificación de tipo y confianza limitada a Media')
     cota, csrc = core.ground_model(FD)
     for a in A:
         a['cota_t'] = cota(a['E'], a['N']); a['cota_a'] = a['cota_t'] - a['z'] if np.isfinite(a['z']) else np.nan
@@ -205,6 +233,9 @@ def run(cfg, entrada, salida, log=print):
             pts = np.array([[np.nan if v is None else v for v in p] for p in t['puntos']], float)
             if len(t['vuelos']) < min_v:
                 log(f"  Alineación descartada: {t['n_cruces']} cruces solo en {', '.join(t['vuelos'])} (se exige repetir en {min_v} vuelos)"); continue
+            zs1 = [p[2] for p in t['puntos'] if p[2] is not None]; oc = [fd for fd in FD if fd.get('tag') in t['vuelos'] and fd.get('oculto')]
+            if oc and zs1 and np.median(zs1) < max(fd['ciega'] for fd in oc) + 0.10:
+                log(f"  Alineación descartada: {t['n_cruces']} cruces a {np.median(zs1):.2f} m, en el borde de la zona ciega (artefacto de la saturación)"); continue
             lc0 = cfg.get('lineal') or {}
             giro, fg = t['_giro'], t['_fg']
             if giro and lc0.get('filtro_giro', True):
@@ -273,6 +304,12 @@ def run(cfg, entrada, salida, log=print):
                              _info=t))
             zs = np.array([p[2] for p in t['puntos'] if p[2] is not None], float)
             log(f"  Elemento lineal automático: {t['n_cruces']} cruces, rumbo {t['az']:.0f}°, vuelos {', '.join(t['vuelos'])}, techo {np.median(zs):.2f} m (rms {t['rms']:.2f} m)")
+    # cables con corriente: señal de red (50 Hz) en el magnetómetro
+    ELEC, elec_res = electrico.detectar(FD, cfg.get('electrico'), log) if any(fd['tipo'] == 'mag' for fd in FD) else ([], dict(evaluado=False, motivo='sin vuelo de magnetómetro', cables=0))
+    man_el = [el for el in manual if el.get('electrico')]
+    for q in ELEC: q['P'] = electrico.extender(q, POLY, cfg.get('electrico'))
+    ELEC = [q for q in ELEC if not any(electrico.mismo(q, el['puntos']) for el in man_el)]
+    auto += [electrico.lineal(q, k, len(ELEC), cfg.get('electrico')) for k, q in enumerate(ELEC, 1)]
     LIN = []
     for k, el in enumerate(manual + auto, 1):
         pts = np.array([[np.nan if v is None else v for v in q] for q in el['puntos']], float)  # z = None: profundidad no medida
@@ -290,7 +327,8 @@ def run(cfg, entrada, salida, log=print):
     def asociar():  # cada anomalía se asocia al elemento lineal más cercano dentro de su tolerancia
         for q in GJ + MJ + A:
             q['lineal'] = ''
-            dd = [(dseg(q['E'], q['N'], L['P']), L) for L in LIN]
+            dd = [(dseg(q['E'], q['N'], L['P']), L) for L in LIN if not L.get('electrico')]  # un cable no explica por sí solo una anomalía
+            q['peligro'] = next((L['id'] for L in LIN if L.get('electrico') and dseg(q['E'], q['N'], L['P']) <= electrico.franja(cfg)), '')
             dd = [(d, L) for d, L in dd if d <= L['tol']]
             if dd: q['lineal'] = min(dd, key=lambda x: x[0])[1]['id']
         for L in LIN:
@@ -299,12 +337,12 @@ def run(cfg, entrada, salida, log=print):
     hay_mag = any(fd['tipo'] == 'mag' for fd in FD)
     lc = cfg.get('lineal') or {}
     for L in LIN:
-        if L.get('auto') and hay_mag:
+        if L.get('auto') and hay_mag and not L.get('electrico'):
             L['metal'] = L['n_mag'] >= lc.get('min_mag', 2)
             if L['metal'] and not L.get('material'): L['material'] = 'acero u otro metal ferroso, según la respuesta magnética'
     # solo cañerías con respuesta metálica: con magnetómetro, se descartan las alineaciones GPR sin respuesta magnética
     if hay_mag and lc.get('solo_metalicas', False):
-        fuera = [L for L in LIN if L.get('auto') and not L.get('metal')]
+        fuera = [L for L in LIN if L.get('auto') and not L.get('metal') and not L.get('electrico')]
         for L in fuera:
             log(f"  {L['id']} descartado: alineación GPR sin respuesta magnética ({L['n_mag']} anomalías MAG asociadas)")
         if fuera:
@@ -312,7 +350,7 @@ def run(cfg, entrada, salida, log=print):
             for k, L in enumerate(LIN, 1): L['id'] = f'LIN-{k:02d}'
             asociar()
     # nombres: con magnetómetro, «Cañería metálica» (con respuesta magnética) o «Alineación (material no identificado)»; solo GPR, «Cañería»
-    auto = [L for L in LIN if L.get('auto')]
+    auto = [L for L in LIN if L.get('auto') and not L.get('electrico')]
     grupos = {'met': [L for L in auto if hay_mag and L.get('metal')], 'nid': [L for L in auto if hay_mag and not L.get('metal')], 'gpr': [L for L in auto if not hay_mag]}
     base = {'met': 'Cañería metálica', 'nid': 'Alineación {k}(material no identificado)', 'gpr': 'Cañería'}
     for g, Ls in grupos.items():
@@ -321,9 +359,9 @@ def run(cfg, entrada, salida, log=print):
             L['nombre'] = base[g].format(k=num) if g == 'nid' else base[g] + (f' {k}' if len(Ls) > 1 else '')
             if g == 'nid': L['descripcion'] += ' Sin respuesta magnética asociada: material no identificado (posiblemente no metálico, como PVC, HDPE u hormigón).'
             if g == 'gpr': L['descripcion'] += ' No hubo vuelo de magnetómetro: no se puede determinar si es metálica.'
-    nman = sum(1 for L in LIN if not L.get('auto'))
+    nman = sum(1 for L in LIN if not L.get('auto') and not L.get('electrico'))
     if nman:  # con elementos manuales, la numeración de los automáticos continúa la de los manuales
-        for k, L in enumerate([L for L in LIN if L.get('auto')], nman + 1):
+        for k, L in enumerate([L for L in LIN if L.get('auto') and not L.get('electrico')], nman + 1):
             L['nombre'] = (f'Cañería {k} (metálica)' if hay_mag and L.get('metal') else f'Alineación {k} (material no identificado)' if hay_mag else f'Cañería {k}')
     # tipo probable de cada anomalía GPR (firma en el radargrama + magnetómetro + cañerías)
     AG = [a for a in A if a['tipo'] == 'gpr']
@@ -335,7 +373,8 @@ def run(cfg, entrada, salida, log=print):
     for k, a in enumerate(AG): a['clase'] = clasif.clase_pick(a, vec[k], cfg.get('clasificacion'), ref); a['vecinos'] = vec[k]['n']
     for g in GJ:
         g['clase'] = clasif.clase_conjunta(g, A_by_id, mag=bool(g.get('mag')), lineal=g.get('lineal', ''))
-        g['tipo_prob'] = linnom[g['lineal']] if g['clase'] == 'lineal' else clasif.CLASES[g['clase']]
+        if cfg.get('sin_tipo') and g['clase'] not in ('lineal', 'aereo'): g['clase'] = 'nd'
+        g['tipo_prob'] = linnom[g['lineal']] if g['clase'] == 'lineal' else ('No determinado' if cfg.get('sin_tipo') and g['clase'] == 'nd' else clasif.CLASES[g['clase']])
         mem = [A_by_id[i] for i in g['ids'] if i in A_by_id]
         for key in ('ring', 'ancho', 'coh', 'q_aire', 'eps_curv'):
             vals = [m[key] for m in mem if m.get(key) is not None and np.isfinite(m[key])]; g[key] = float(np.median(vals)) if vals else np.nan
@@ -353,14 +392,34 @@ def run(cfg, entrada, salida, log=print):
         from collections import Counter
         log('  Tipo probable GPR: ' + ', '.join(f"{n}× {t}" for t, n in Counter(g['tipo_prob'] for g in GJ).most_common()))
     rc = confianza.evaluar(GJ, MJ, A, FD, POLY, cfg.get('confianza'))
+    for x in A: x['err'] = max(x['err'], cfg.get('err_min', 0))
+    rep_azar = None
+    if len(Gf) == 2 and all(f['nanom'] for f in Gf):
+        P0, P1 = ([a for a in A if a['sensor'] == f['tag']] for f in Gf); A0 = np.array([(a['E'], a['N']) for a in P0]); du = cfg['dist_union']
+        nn = lambda B: int((np.hypot(A0[:, None, 0] - B[None, :, 0], A0[:, None, 1] - B[None, :, 1]) <= du).any(1).sum())
+        rng = np.random.default_rng(0); sim = []
+        for _ in range(300):
+            B = []
+            for a in P1:
+                x = Gf[1]['L'][a['line'] - 1]; j = rng.integers(len(x['E'])); B.append((x['E'][j], x['N'][j]))
+            sim.append(nn(np.array(B)))
+        rep_azar = dict(n=nn(np.array([(a['E'], a['N']) for a in P1])), azar=float(np.mean(sim)), p=float(np.mean(np.array(sim) >= nn(np.array([(a['E'], a['N']) for a in P1])))))
+        log(f"  Repetibilidad entre vuelos GPR: {rep_azar['n']} coincidencias a ≤ {du:.1f} m; por azar se esperan {rep_azar['azar']:.1f} (p = {rep_azar['p']:.3f})" + ('' if rep_azar['p'] < 0.05 else '  ⚠ no supera al azar: no presentar las repetidas como corroboradas'))
+        if rep_azar['p'] >= 0.05: cfg['conf_max'] = 'Media'
+    for g in GJ:
+        if cfg.get('conf_max') == 'Media' and g['confianza'] == 'Alta': g['confianza'] = 'Media'; g['conf_motivo'] += '; nivel limitado a Media por la saturación del registro'
+        for (n, e, q) in [c[:3] for c in cfg.get('control', [])]:
+            d = float(np.hypot(g['E'] - e, g['N'] - q))
+            if d <= 1.0: g['confianza'] = 'Media'; g['conf_motivo'] = f'a {d:.2f} m del objeto de control {n}; '.replace('.', ',') + g['conf_motivo']
+        if cfg.get('err_min'): g['err'] = max(g['err'], cfg['err_min'])
     if GJ or MJ:
         from collections import Counter
         cnt = lambda Q: ', '.join(f"{sum(1 for q in Q if q['confianza'] == n)} {n.lower()}" for n in confianza.NIVELES)
         log('  Confianza: ' + ' · '.join(f"{lab}: {cnt(Q)}" for lab, Q in (('GPR', GJ), ('MAG', MJ)) if Q))
     for L in LIN:
-        log(f"  {L['id']} ({L.get('nombre', '')}): {L['largo']:.1f} m, techo {np.nanmin(L['P'][:, 2]):.2f}–{np.nanmax(L['P'][:, 2]):.2f} m; asociadas {L['n_gpr']} anomalías GPR y {L['n_mag']} MAG")
-    res = dict(cfg=cfg, FD=FD, A=A, GJ=GJ, MJ=MJ, LIN=LIN, DESC=DESC, POLY=POLY, ext=ext, epsg=epsg, zone=zone, hemi=hemi, az=az, v=v, cota_src=csrc, pruebas=QC, modo=modo, clasif_ref=res_ref if 'res_ref' in dir() else None,
+        log(f"  {L['id']} ({L.get('nombre', '')}): {L['largo']:.1f} m, techo {'%.2f–%.2f m' % (np.nanmin(L['P'][:, 2]), np.nanmax(L['P'][:, 2])) if np.isfinite(L['P'][:, 2]).any() else 'no determinado'}; asociadas {L['n_gpr']} anomalías GPR y {L['n_mag']} MAG")
+    res = dict(cfg=cfg, FD=FD, A=A, GJ=GJ, MJ=MJ, LIN=LIN, ELEC=elec_res, DESC=DESC, POLY=POLY, ext=ext, epsg=epsg, zone=zone, hemi=hemi, az=az, v=v, cota_src=csrc, pruebas=QC, modo=modo, clasif_ref=res_ref if 'res_ref' in dir() else None,
                eps_curv=res_eps if 'res_eps' in dir() else None)
-    res['cota'] = cota
+    res['cota'] = cota; res['rep_azar'] = rep_azar
     log(f'Anomalías conjuntas: {len(GJ)} GPR, {len(MJ)} MAG' + (f', {sum(1 for g in GJ if g["mag"])} coincidencias' if modo == 'mixto' else ''))
     return res

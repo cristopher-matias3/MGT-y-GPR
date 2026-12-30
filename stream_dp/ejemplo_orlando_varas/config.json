@@ -12,12 +12,46 @@
  "zona": "19 Sur",
  "gnss": "Trimble R12",
  "areas": [
-  {"nombre": "calzada", "articulo": "la", "vertices": ["V1", "V2", "V3", "V4", "V5", "V6"]},
-  {"nombre": "vereda poniente", "articulo": "la", "vertices": ["V7", "V8", "V9", "V10", "V11", "V12"]}
+  {
+   "nombre": "calzada",
+   "articulo": "la",
+   "vertices": [
+    "V1",
+    "V2",
+    "V3",
+    "V4",
+    "V5",
+    "V6"
+   ]
+  },
+  {
+   "nombre": "vereda poniente",
+   "articulo": "la",
+   "vertices": [
+    "V7",
+    "V8",
+    "V9",
+    "V10",
+    "V11",
+    "V12"
+   ]
+  }
  ],
- "trazados": {"5": {"servicio": "Probable agua"}, "6": {"servicio": "Probable alcantarillado"}},
+ "trazados": {
+  "5": {
+   "servicio": "Probable agua"
+  },
+  "6": {
+   "servicio": "Probable alcantarillado"
+  }
+ },
  "velocidad_calibrada": false,
  "camaras_texto": "Las tres cámaras se ubican en la vereda poniente y coinciden con tapas visibles en superficie.",
- "posicion": "Las coordenadas de los vértices V1 a V12 presentan un desfase aproximado de 3 m al este y 3 m al sur respecto de los perímetros dibujados sobre las pasadas. Debe verificarse la georreferenciación en terreno antes de replantear o excavar.",
- "ubicacion": null, "grilla": null, "vista_iqmaps": null, "radargramas": [], "fotos": []
+ "posicion": null,
+ "ubicacion": null,
+ "grilla": null,
+ "vista_iqmaps": null,
+ "radargramas": [],
+ "fotos": [],
+ "_nota": "Ejemplo de formato. La verificacion con datos crudos (17-12-2026) mostro que estas 'tuberias' son onda aerea: no usar como resultado valido."
 }

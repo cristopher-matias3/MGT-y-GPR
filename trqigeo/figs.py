@@ -20,8 +20,9 @@ def styles(res):
 
 LIN_COLS = ['#2a9d8f', '#8d6cab', '#c44e52', '#4c72b0']
 def lin_color(L, res):
+    if L.get('electrico'): return '#d00000'
     if L.get('metal') or 'cañería metálica' in L.get('nombre', '').lower() or not L.get('auto'): return '#e07a1f'
-    otros = [x['id'] for x in res.get('LIN', []) if x.get('auto') and not x.get('metal')]
+    otros = [x['id'] for x in res.get('LIN', []) if x.get('auto') and not x.get('metal') and not x.get('electrico')]
     return LIN_COLS[otros.index(L['id']) % len(LIN_COLS)] if L['id'] in otros else LIN_COLS[0]
 
 def frame(a, res, ticks=True):
@@ -255,6 +256,46 @@ def fig_patrones(res):
     for k in range(n, r * c): ax[k // c][k % c].axis('off')
     fig.tight_layout(); return save(fig, res, 'fig_patrones_gpr.png')
 
+def fig_ventana(res):
+    """Traza mediana por vuelo GPR con la saturación, el terreno y los objetos de control."""
+    G = [fd for fd in res['FD'] if fd['tipo'] == 'gpr' and fd.get('adq')]
+    if not G: return None
+    f2 = lambda x, d=1: f'{x:.{d}f}'.replace('.', ','); fig, ax = plt.subplots(1, len(G), figsize=(5.5 * len(G), 6.2), squeeze=False); v = res['v']
+    zc = sorted({c[3] for c in res['cfg'].get('control', []) if len(c) > 3 and c[3]})
+    for A, fd in zip(ax[0], G):
+        q = fd['adq']; X = fd['D'][fd['g'][fd['g'].line >= 0].tr.values]; t = np.arange(X.shape[1]) * fd['dt']; sat = (np.abs(X) >= 2.1e9).mean(0) > .05
+        A.fill_betweenx(t, -1.1, 1.1, where=sat, color='#d9d9d9', label='Receptor saturado'); A.plot(np.median(X, 0) / 2.147e9, t, color='#1f4e9c', lw=1.4, label='Traza mediana'); A.axhline(q['t_terreno'], color='#8a5a00', lw=2, label='Superficie del terreno')
+        for z, c in [(z, '#c00000') for z in zc] + [(1.0, '#555555')]:
+            y = q['t_terreno'] + 2 * z / v
+            if y < t[-1]: A.axhline(y, color=c, ls='--', lw=1.6, label=(f'Objetos de control ({f2(z)} m)' if c == '#c00000' else '1,0 m de profundidad'))
+        A.set_ylim(t[-1], 0); A.set_xlim(-1.1, 1.1); A.set_title(f"{fd['hora']} · {fd['mhz']} MHz · {f2(q['h'])} m"); A.set_xlabel('Amplitud (fracción del máximo)'); A.set_ylabel('Tiempo (ns)')
+    h, l = ax[0][0].get_legend_handles_labels(); fig.legend(h, l, loc='lower center', ncol=3, frameon=False, fontsize=9); fig.tight_layout(rect=(0, .08, 1, 1)); return save(fig, res, 'fig_ventana_gpr.png')
+
+def fig_control(res):
+    """Energía bajo la zona ciega por vuelo GPR, anomalías y objetos de control."""
+    from scipy.signal import hilbert
+    from scipy.ndimage import median_filter, uniform_filter1d
+    from scipy.interpolate import griddata
+    from scipy.spatial import cKDTree
+    G = [fd for fd in res['FD'] if fd['tipo'] == 'gpr' and fd.get('L')]; CT = res['cfg'].get('control', [])
+    if not G or not CT: return None
+    P = np.vstack([res['POLY'], res['POLY'][:1]]); fig, ax = plt.subplots(1, len(G), figsize=(7 * len(G), 6.6), sharey=True, squeeze=False)
+    for A, fd in zip(ax[0], G):
+        z0, z1 = max(f['ciega'] for f in G) + .03, min(f['zutil'] for f in G); pts = []
+        for x in fd['L'].values():
+            e = np.abs(hilbert(x['S'], axis=1)); dd = np.median(np.diff(x['along'])); m = (x['z'] >= z0) & (x['z'] < z1)
+            s = uniform_filter1d(e[:, m].mean(1), max(int(.6 / dd), 1)); pts.append(np.c_[x['E'], x['N'], np.log2((s + 1e-9) / (median_filter(s, max(int(8 / dd) | 1, 5), mode='nearest') + 1e-9))])
+        pts = np.vstack(pts); gx, gy = np.meshgrid(np.arange(P[:, 0].min(), P[:, 0].max(), .25), np.arange(P[:, 1].min(), P[:, 1].max(), .25))
+        d, _ = cKDTree(pts[:, :2]).query(np.c_[gx.ravel(), gy.ravel()]); Z = griddata(pts[:, :2], pts[:, 2], (gx, gy)); Z[(d > 1.3).reshape(Z.shape)] = np.nan
+        A.pcolormesh(gx, gy, Z, cmap='Greys', vmin=0, vmax=2, shading='auto'); A.plot(P[:, 0], P[:, 1], 'k', lw=1.5)
+        for g in res['GJ']:
+            if len(g['src']) > 1: A.plot(g['E'], g['N'], 's', ms=9, mfc='none', mec='#1f4e9c', mew=2); A.annotate(g['id'][4:], (g['E'], g['N']), xytext=(7, -11), textcoords='offset points', color='#1f4e9c', fontsize=9, weight='bold')
+            elif fd['tag'] in g['src']: A.plot(g['E'], g['N'], 'o', ms=5, mfc='none', mec='#1f4e9c', mew=.9)
+        for c in CT: A.plot(c[1], c[2], '^', ms=11, mfc='none', mec='#c00000', mew=2); A.annotate(c[0].split(' ')[0], (c[1], c[2]), xytext=(8, 6), textcoords='offset points', color='#c00000', weight='bold')
+        A.set_aspect('equal'); A.set_title(f"{fd['hora']} · {fd['mhz']} MHz · energía entre {z0:.2f} y {z1:.2f} m".replace('.', ',')); A.set_xlabel('Este (m)'); A.ticklabel_format(useOffset=False, style='plain')
+    ax[0][0].set_ylabel('Norte (m)'); fig.text(.5, .02, '△ objeto de control   □ anomalía repetida en ambos vuelos   ○ detectada solo en ese vuelo   (más oscuro = más energía que el entorno)', ha='center', fontsize=10)
+    fig.tight_layout(rect=(0, .05, 1, 1)); return save(fig, res, 'fig_control.png', dpi=150)
+
 def all_figs(res):
     st = styles(res); F = dict(st=st, icons=icons(res, st))
     F['lineas'] = fig_lineas(res); F['mag'] = {}; F['etapas'] = {}; F['rad'] = {}; F['slices'] = {}
@@ -263,6 +304,9 @@ def all_figs(res):
         else:
             F['etapas'][fd['tag']] = fig_gpr_etapas(res, fd); F['rad'][fd['tag']] = fig_gpr_radargramas(res, fd); F['slices'][fd['tag']] = fig_slices(res, fd)
     F['plano_campana'] = fig_plano(res, st, joint=False, name='fig_plano_campanas.png', title='Anomalías por sensor y campaña' if res.get('modo', 'mixto') == 'mixto' else 'Anomalías por campaña')
-    F['patrones'] = fig_patrones(res) if any(fd['tipo'] == 'gpr' for fd in res['FD']) else None
+    F['ventana'] = fig_ventana(res) if any(fd.get('oculto') for fd in res['FD']) or res['cfg'].get('control') or 'campo' in res['cfg'] else None; F['control'] = fig_control(res)
+    F['patrones'] = fig_patrones(res) if not res['cfg'].get('sin_tipo') and any(fd['tipo'] == 'gpr' for fd in res['FD']) else None
+    from . import electrico
+    F['elec'] = electrico.figura(res, os.path.join(res['out'], 'figuras', 'fig_50hz.png')) if any(L.get('electrico') for L in res.get('LIN', [])) and (res.get('ELEC') or {}).get('evaluado') else None
     F['cob'] = fig_cobertura(res); F['plano'] = fig_plano(res, st); F['prof'] = fig_prof(res); F['zonas'] = fig_zonas(res); F['flujo'] = fig_flujo(res)
     return F

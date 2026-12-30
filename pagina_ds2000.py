@@ -4,6 +4,8 @@ import os, io, re, sys, json, glob, shutil, zipfile, datetime, subprocess
 import numpy as np, pandas as pd
 import streamlit as st
 
+import bloque_cliente
+
 AQUI = os.path.dirname(os.path.abspath(__file__))
 DS = os.path.join(AQUI, 'ds2000')
 EJEMPLO = os.path.join(DS, 'ejemplo_km42')
@@ -96,6 +98,7 @@ def defaults():
 
 def aplicar_config(c):
     """Carga un config.json del DS2000 (como el de ejemplo_km42) en los campos de la página."""
+    bloque_cliente.aplicar('ds', c)
     p = c.get('proyecto', {})
     for n in ('sector', 'sector_articulo', 'solicitante', 'personal', 'activo', 'encabezado'):
         ss[k(n)] = p.get(n) or ''
@@ -164,6 +167,10 @@ def guardar_upload(uf, carpeta, nombre=None):
 # ------------------------------------------------------------------ página
 def render(boton_descarga, candado=lambda key=None: True):
     defaults()
+    if ss.get('ds_cfg_pend') is not None:  # se aplica antes de dibujar los campos: Streamlit no permite cambiarlos después
+        try: aplicar_config(ss.ds_cfg_pend); st.toast('Configuración aplicada.')
+        except Exception as e: st.error(f'No se pudo aplicar la configuración: {e}')
+        ss.ds_cfg_pend = None
     W = os.path.join(ss.work, 'ds2000'); os.makedirs(W, exist_ok=True)
     t1, t2, t3, t4, t5 = st.tabs(['📍 1 · Puntos', '📡 2 · Datos crudos (opcional)', '📝 3 · Proyecto', '🖼️ 4 · Trazados e imágenes', '📊 5 · Generar y resultados'])
 
@@ -305,6 +312,7 @@ Columnas opcionales: `CONFIANZA`, `TIPO_PROBABLE`, `MOTIVO_CONFIANZA`, `DETALLE`
         a.toggle('Incluir puntos de cañería', key=k('rep_lin'))
         b.number_input('Base anomalías', 0, 9000, key=k('gpr_base'), step=100)
         c.number_input('Base cañerías', 0, 9000, key=k('lin_base'), step=100)
+        bloque_cliente.form('ds')
 
     # ============================================================== 4. TRAZADOS E IMÁGENES
     df = ss.get('ds_df_edit') if ss.ds_df is not None else None
@@ -347,7 +355,7 @@ Columnas opcionales: `CONFIANZA`, `TIPO_PROBABLE`, `MOTIVO_CONFIANZA`, `DETALLE`
 
     # ============================================================== 5. GENERAR
     with t5:
-        cfg, err = construir_config(df)
+        cfg, err = construir_config(df); cfg.update(bloque_cliente.config('ds'))
         err_p, _ = validar(df) if df is not None else (['Carga los puntos en la pestaña 1.'], {})
         a, b = st.columns([3, 1])
         with a:
@@ -358,7 +366,7 @@ Columnas opcionales: `CONFIANZA`, `TIPO_PROBABLE`, `MOTIVO_CONFIANZA`, `DETALLE`
             st.download_button('⬇️ Guardar config.json', json.dumps(cfg, ensure_ascii=False, indent=1), 'config_ds2000.json', 'application/json', on_click='ignore', width='stretch')
             cj = st.file_uploader('Cargar config.json', type=['json'], key='ds_up_cfg', label_visibility='collapsed')
             if cj is not None and st.button('Aplicar config', width='stretch'):
-                try: aplicar_config(json.load(cj)); st.rerun()
+                try: ss.ds_cfg_pend = json.load(cj); st.rerun()
                 except Exception as e: st.error(f'JSON no válido: {e}')
 
         if st.button('🚀 Generar informe y entregables', type='primary', width='stretch', disabled=bool(err_p or err)):
@@ -381,6 +389,7 @@ Columnas opcionales: `CONFIANZA`, `TIPO_PROBABLE`, `MOTIVO_CONFIANZA`, `DETALLE`
                 u = ss.get(f'ds_up_fp_perf_{d}')
                 if u is not None: fp.setdefault('perfiles', {})[d] = guardar_upload(u, img, f'fp_perf_{len(fp.get("perfiles", {}))}_' + u.name)
             if fp: cfg['figuras_propias'] = fp
+            cfg.update(bloque_cliente.config('ds', run))
             json.dump(cfg, open(os.path.join(run, 'config.json'), 'w', encoding='utf8'), ensure_ascii=False, indent=1)
             with st.status('Generando informe DS2000…', expanded=True) as stt:
                 r = subprocess.run([sys.executable, os.path.join(DS, 'informe_ds2000.py'), os.path.join(run, 'config.json'), sal],
@@ -420,7 +429,8 @@ Columnas opcionales: `CONFIANZA`, `TIPO_PROBABLE`, `MOTIVO_CONFIANZA`, `DETALLE`
             F = {os.path.basename(p): p for p in glob.glob(os.path.join(sal, '*')) if os.path.isfile(p)}
             z = next((p for n, p in F.items() if n.startswith('Entregables_')), None)
             if z: boton_descarga(st, '📦 Descargar TODO (ZIP)', z, type='primary', width='stretch', key='ds_dl_zip')
-            NOM = [('Informe_Tecnico_DS2000_', '📄 Informe técnico (Word)'), ('Anomalias_Perfiles_', '📐 DXF (planta + perfiles)'), ('.dxf', '📐 DXF'),
+            NOM = [('Informe_Tecnico_DS2000_', '📄 Informe técnico (Word)'), ('Informe_Entrega_Cliente_', '🤝 Informe Entrega Cliente (Word)'), ('Lamina_DXF_', '🖨️ Lámina DXF A3 (PDF)'),
+                   ('Anomalias_Perfiles_', '📐 DXF (planta + perfiles)'), ('.dxf', '📐 DXF'),
                    ('.pdf', '🗺️ PDF resumen (A3)'), ('Replanteo_', '📍 CSV replanteo GNSS (R12i)'), ('.csv', '📊 CSV de anomalías'), ('.kml', '🌍 KML (Google Earth)')]
             lst = []
             for n, p in sorted(F.items()):
@@ -433,7 +443,7 @@ Columnas opcionales: `CONFIANZA`, `TIPO_PROBABLE`, `MOTIVO_CONFIANZA`, `DETALLE`
             r1, r2, r3, r4 = st.tabs(['🖼️ Figuras', '📋 Tabla de anomalías', '🗺️ Mapa', '🧾 Registro'])
             with r1:
                 figs = sorted(glob.glob(os.path.join(sal, 'figuras', '*.png')))
-                TIT = {'plano': 'Plano de prospección', 'modelo_3d': 'Modelación 3D'}
+                TIT = {'plano': 'Plano de prospección', 'modelo_3d': 'Modelación 3D', 'cliente_dibujo_dxf': 'Planta del DXF', 'cliente_orto_vista': 'Ortofoto: vista general', 'cliente_orto_plano': 'Ortofoto: anomalías'}
                 tit = lambda p: TIT.get(os.path.splitext(os.path.basename(p))[0], os.path.splitext(os.path.basename(p))[0].replace('perfil_', 'Perfil longitudinal '))
                 if figs:
                     sel = st.selectbox('Figura', figs, format_func=tit, key='ds_sel_fig')

@@ -1,9 +1,10 @@
 """Página de la plataforma para el georradar terrestre multicanal IDS Stream DP (uMap / IQMaps).
 Usa los scripts de stream_dp/ (lector DWG + .iqproj y el informe en el formato base del Km 42, con los mismos entregables)."""
-import os, io, re, sys, json, glob, shutil, datetime, subprocess
+import os, io, re, sys, json, glob, shutil, zipfile, datetime, subprocess
 import numpy as np, pandas as pd
 import streamlit as st
 
+import bloque_cliente
 from pagina_ds2000 import guardar_upload, DATUMS
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -21,11 +22,12 @@ def defaults():
          'intro': '', 'sector_interes': '', 'objetivos': '', 'met_extra': '', 'camaras_texto': '', 'posicion': '',
          'consid_extra': '', 'concl_extra': '', 'elev': 35, 'azim': -62, 'lin_base': 300, 'cam_base': 800}
     for n, v in D.items(): ss.setdefault(k(n), v)
-    ss.setdefault('sdp_datos', None); ss.setdefault('sdp_dir', None); ss.setdefault('sdp_lector', None); ss.setdefault('sdp_res', None)
+    ss.setdefault('sdp_datos', None); ss.setdefault('sdp_dir', None); ss.setdefault('sdp_lector', None); ss.setdefault('sdp_res', None); ss.setdefault('sdp_crudo', None)
     ss.setdefault('sdp_areas', pd.DataFrame(columns=['nombre', 'articulo', 'vertices']))
 
 
 def aplicar_config(c):
+    bloque_cliente.aplicar('sdp', c)
     p = c.get('proyecto', {})
     for n in ('sector', 'sector_articulo', 'activo', 'solicitante', 'personal'): ss[k(n)] = p.get(n) or ''
     try: ss[k('fecha')] = datetime.datetime.strptime(p.get('fecha') or '', '%d-%m-%Y').date()
@@ -48,11 +50,29 @@ def aplicar_config(c):
         if x.get('color'): ss[f'sdp_col_{t}'] = x['color']
 
 
-def cargar_datos(path, carpeta):
+def es_aire(t):
+    """Misma regla de informe_stream.py: la mitad o más de los puntos son reflejos de onda aérea."""
+    return 2 * sum(q.get('origen') == 'aire' for q in t['puntos']) >= len(t['puntos'])
+
+
+def extraer_survey(zf, destino):
+    """Descomprime el .zip y devuelve la carpeta Survey_* (la que contiene los .swath), o None."""
+    base = os.path.realpath(destino)
+    with zipfile.ZipFile(zf) as z:
+        for m in z.infolist():
+            o = os.path.realpath(os.path.join(base, m.filename))
+            if m.is_dir() or not o.startswith(base + os.sep): continue
+            os.makedirs(os.path.dirname(o), exist_ok=True)
+            with z.open(m) as s_, open(o, 'wb') as d_: shutil.copyfileobj(s_, d_)
+    c = sorted({os.path.dirname(p) for p in glob.glob(os.path.join(base, '**', '*.swath'), recursive=True)})
+    return next((x for x in c if os.path.exists(os.path.join(x, 'Survey'))), None)
+
+
+def cargar_datos(path, carpeta, crudo=None):
     d = json.load(open(path, encoding='utf-8'))
     for n in ('tuberias', 'camaras', 'vertices'):
         if n not in d: raise ValueError(f'datos.json sin «{n}»')
-    ss.sdp_datos = d; ss.sdp_dir = carpeta; ss.sdp_res = None
+    ss.sdp_datos = d; ss.sdp_dir = carpeta; ss.sdp_res = None; ss.sdp_crudo = crudo
     ss.pop('sdp_pts_ed', None); ss.pop('sdp_pts_val', None)
     iq = d.get('iqmaps') or {}
     if iq.get('fecha'):
@@ -127,6 +147,10 @@ def construir_config(d):
 # ------------------------------------------------------------------ página
 def render(boton_descarga, candado=lambda key=None: True):
     defaults()
+    if ss.get('sdp_cfg_pend') is not None:  # se aplica antes de dibujar los campos: Streamlit no permite cambiarlos después
+        try: aplicar_config(ss.sdp_cfg_pend); st.toast('Configuración aplicada.')
+        except Exception as e: st.error(f'No se pudo aplicar la configuración: {e}')
+        ss.sdp_cfg_pend = None
     W = os.path.join(ss.work, 'stream_dp'); os.makedirs(W, exist_ok=True)
     t1, t2, t3, t4 = st.tabs(['📂 1 · Datos (DWG + IQMaps)', '📝 2 · Proyecto', '🗺️ 3 · Áreas, servicios e imágenes', '📊 4 · Generar y resultados'])
 
@@ -172,11 +196,50 @@ def render(boton_descarga, candado=lambda key=None: True):
 | **`.dwg`** (obligatorio) | Coordenadas: polilíneas 3D (z = −profundidad), cámaras y vértices COGO |
 | **`.iqproj`** | Nombre y profundidad de cada punto, velocidad, filtros y fecha. **Sin coordenadas** |
 
-Sin DWG no hay coordenadas. La carpeta `Survey_…` (trazas crudas) no se lee: exporta capturas de radargramas desde IQMaps.""")
+| **Carpeta `Survey_…`** (.zip) | Coordenadas GNSS, cota de terreno, radargramas y la prueba **suelo o aire** de cada punto |
+
+La antena también registra objetos en superficie al costado (postes, muros, autos). Sin la carpeta `Survey_…` no se puede afirmar que los puntos sean tuberías enterradas.""")
         R = ss.sdp_lector
         if R:
             (st.success if R['ok'] else st.error)('Lectura terminada.' if R['ok'] else 'No se pudo leer el DWG.')
             st.code(R['log'][-4000:] or '(sin salida)', language=None)
+        with st.container(border=True):
+            st.markdown('<div class="trqi-step">Verificación con datos crudos · ¿suelo o aire?</div>', unsafe_allow_html=True)
+            zs = st.file_uploader('Carpeta Survey_AAAA-MM-DD_hh-mm-ss comprimida (.zip)', type=['zip'], key='sdp_up_survey',
+                                  help='Con .swath, .data, .index y .nmea. Usa además el .iqproj de arriba. Sin DWG, las tuberías y cámaras se arman solo con el .iqproj y el GNSS.')
+            if zs is not None and fiq is None: st.caption('Sube también el **.iqproj** para verificar.')
+            if st.button('Verificar con datos crudos', key='sdp_btn_crudo', disabled=zs is None or fiq is None):
+                L = os.path.join(W, 'crudo_' + datetime.datetime.now().strftime('%H%M%S')); os.makedirs(L); ok, log = False, ''
+                with st.spinner('Leyendo las trazas y ajustando las hipérbolas…'):
+                    try:
+                        sv = extraer_survey(zs, os.path.join(L, 'survey'))
+                        if sv is None: log = 'El .zip no contiene una carpeta Survey_* completa (archivo Survey y pasadas .swath).'
+                        else:
+                            m_ = re.match(r'\s*(\d+)\s*(\w)', ss[k('zona')]); ep = int(ss[k('epsg')]) or ((32700 if m_[2].upper() == 'S' else 32600) + int(m_[1]) if m_ else 32719)
+                            cmd = [sys.executable, os.path.join(SDP, 'leer_crudo.py'), L, '--survey', sv, '--iqproj', guardar_upload(fiq, L, 'proyecto.iqproj'), '--epsg', str(ep)]
+                            if ss.sdp_datos:
+                                pj_ = os.path.join(L, 'datos.json'); json.dump(ss.sdp_datos, open(pj_, 'w', encoding='utf-8'), ensure_ascii=False); cmd += ['--datos', pj_]
+                            r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800); ok = r.returncode == 0; log = (r.stdout + ('\n' + r.stderr if not ok else '')).strip()
+                    except (zipfile.BadZipFile, subprocess.TimeoutExpired) as e: log = f'No se pudo leer la carpeta: {e}'
+                    finally: shutil.rmtree(os.path.join(L, 'survey'), ignore_errors=True)  # las trazas ya no se necesitan
+                if ok: cargar_datos(os.path.join(L, 'datos_rtk.json'), ss.sdp_dir or L, dict(ok=True, log=log, carpeta=L))
+                else: ss.sdp_crudo = dict(ok=False, log=log, carpeta=L)
+                st.rerun()
+            Q = ss.sdp_crudo
+            if Q:
+                (st.success if Q['ok'] else st.error)('Verificación terminada: se usan las coordenadas y cotas GNSS.' if Q['ok'] else 'No se pudo verificar.')
+                st.code(Q['log'][-4000:] or '(sin salida)', language=None)
+                o_ = (ss.sdp_datos or {}).get('origen') if Q['ok'] else None
+                if o_:
+                    m = st.columns(3); m[0].metric('Puntos de suelo', o_['suelo']); m[1].metric('Onda aérea', o_['aire']); m[2].metric('No concluyentes', o_['no concluyente'])
+                    if o_['aire']: st.error('Los puntos de **onda aérea** son reflejos de objetos en superficie, no tuberías enterradas. Mira el PDF de verificación antes de informar.')
+                if Q['ok']:
+                    a, b = st.columns(2)
+                    for col, n, t in ((a, 'Verificacion_datos_crudos.pdf', '⬇️ PDF de verificación'), (b, 'verificacion.csv', '⬇️ CSV de verificación')):
+                        p_ = os.path.join(Q['carpeta'], n)
+                        if os.path.exists(p_): boton_descarga(col, t, p_, width='stretch', key=f'sdp_dl_ver_{n}')
+                    for p_ in sorted(glob.glob(os.path.join(Q['carpeta'], 'figuras', 'radargrama_*.png')))[:12]:
+                        with st.expander(os.path.splitext(os.path.basename(p_))[0].replace('radargrama_', 'Radargrama ')): st.image(p_, width='stretch')
         d = ss.sdp_datos
         if d:
             iq = d.get('iqmaps') or {}
@@ -248,6 +311,7 @@ Sin DWG no hay coordenadas. La carpeta `Survey_…` (trazas crudas) no se lee: e
         a, b, c, e = st.columns(4)
         a.number_input('Vista 3D: elevación (°)', -90, 90, key=k('elev')); b.number_input('Vista 3D: azimut (°)', -360, 360, key=k('azim'))
         c.number_input('Replanteo: base tuberías', 0, 9000, key=k('lin_base'), step=100); e.number_input('Replanteo: base cámaras', 0, 9000, key=k('cam_base'), step=100)
+        bloque_cliente.form('sdp')
 
     # ============================================================== 3. ÁREAS, SERVICIOS E IMÁGENES
     with t3:
@@ -283,8 +347,16 @@ Sin DWG no hay coordenadas. La carpeta `Survey_…` (trazas crudas) no se lee: e
 
     # ============================================================== 4. GENERAR
     with t4:
-        cfg, err = construir_config(d)
+        cfg, err = construir_config(d); cfg.update(bloque_cliente.config('sdp'))
         if not d: err.insert(0, 'Carga los datos en la pestaña 1.')
+        elif not d.get('origen'):
+            st.warning('**Sin verificación con datos crudos:** no se sabe si los puntos son reflejos del suelo o del aire. Sube la carpeta `Survey_…` en la pestaña 1; el informe saldrá con esa advertencia.')
+        mal = [t for t in (d or {}).get('tuberias', []) if es_aire(t)]
+        if mal:
+            st.error(f"Son reflejos de **onda aérea**, no tuberías enterradas: {', '.join(str(t['id']) for t in mal)}.")
+            if len(mal) == len(d['tuberias']): err.append('Ninguna tubería es un reflejo del suelo: corresponde un informe de resultado negativo, que esta plataforma no genera.')
+            elif st.toggle('Excluir esas tuberías y emitir el informe con el resto', key='sdp_excluir_aire'): cfg['onda_aerea'] = 'excluir'
+            else: err.append('Hay tuberías que son onda aérea: exclúyelas para poder generar el informe.')
         a, b = st.columns([3, 1])
         with a:
             for e in err: st.error(e)
@@ -292,7 +364,7 @@ Sin DWG no hay coordenadas. La carpeta `Survey_…` (trazas crudas) no se lee: e
             st.download_button('⬇️ Guardar config.json', json.dumps(cfg, ensure_ascii=False, indent=1), 'config_streamdp.json', 'application/json', on_click='ignore', width='stretch')
             cj = st.file_uploader('Cargar config.json', type=['json'], key='sdp_up_cfg', label_visibility='collapsed')
             if cj is not None and st.button('Aplicar config', width='stretch', key='sdp_apl_cfg'):
-                try: aplicar_config(json.load(cj)); st.rerun()
+                try: ss.sdp_cfg_pend = json.load(cj); st.rerun()
                 except Exception as e: st.error(f'JSON no válido: {e}')
 
         if st.button('🚀 Generar informe y entregables', type='primary', width='stretch', disabled=bool(err), key='sdp_generar'):
@@ -309,12 +381,14 @@ Sin DWG no hay coordenadas. La carpeta `Survey_…` (trazas crudas) no se lee: e
                 if ss.get(key_) is not None: cfg[campo] = guardar_upload(ss[key_], img, f'{campo}_' + ss[key_].name)
             for f in ss.get('sdp_up_radar') or []: cfg['radargramas'].append(dict(archivo=guardar_upload(f, img, 'rg_' + f.name), pie=ss.get(f'sdp_pie_rg_{f.name}') or 'Radargrama'))
             for f in ss.get('sdp_up_fotos') or []: cfg['fotos'].append(dict(archivo=guardar_upload(f, img, 'foto_' + f.name), pie=ss.get(f'sdp_pie_fo_{f.name}') or 'Fotografía'))
+            if (ss.sdp_crudo or {}).get('ok'): cfg['crudo'] = os.path.join(ss.sdp_crudo['carpeta'], 'crudo.json')  # grilla y radargramas si no se subieron otros
+            cfg.update(bloque_cliente.config('sdp', run))
             json.dump(cfg, open(os.path.join(run, 'config.json'), 'w', encoding='utf8'), ensure_ascii=False, indent=1)
             with st.status('Generando informe Stream DP…', expanded=True) as stt:
                 r = subprocess.run([sys.executable, os.path.join(SDP, 'informe_stream.py'), os.path.join(run, 'config.json'), sal], capture_output=True, text=True, timeout=900, cwd=run)
                 out = (r.stdout + ('\n' + r.stderr if r.returncode else '')).strip(); st.code(out[-4000:], language=None)
                 if r.returncode == 0:
-                    ss.sdp_res = dict(salida=sal, log=out, cfg=cfg, datos=D2); stt.update(label='Informe generado ✔', state='complete', expanded=False)
+                    ss.sdp_res = dict(salida=sal, log=out, cfg=cfg, datos=dict(D2, tuberias=[t for t in D2['tuberias'] if not es_aire(t)])); stt.update(label='Informe generado ✔', state='complete', expanded=False)
                 else:
                     ss.sdp_res = None; stt.update(label='Error al generar el informe', state='error', expanded=True)
 
@@ -344,7 +418,8 @@ Sin DWG no hay coordenadas. La carpeta `Survey_…` (trazas crudas) no se lee: e
             F = {os.path.basename(p): p for p in glob.glob(os.path.join(sal, '*')) if os.path.isfile(p)}
             z = next((p for n, p in F.items() if n.startswith('Entregables_')), None)
             if z: boton_descarga(st, '📦 Descargar TODO (ZIP)', z, type='primary', width='stretch', key='sdp_dl_zip')
-            NOM = [('Informe_Tecnico_StreamDP_', '📄 Informe técnico (Word)'), ('.dxf', '📐 DXF (planta, 3D y perfiles)'), ('.pdf', '🗺️ PDF resumen'),
+            NOM = [('Informe_Tecnico_StreamDP_', '📄 Informe técnico (Word)'), ('Informe_Entrega_Cliente_', '🤝 Informe Entrega Cliente (Word)'), ('Lamina_DXF_', '🖨️ Lámina DXF A3 (PDF)'),
+                   ('.dxf', '📐 DXF (planta, 3D y perfiles)'), ('.pdf', '🗺️ PDF resumen'),
                    ('Replanteo_', '📍 CSV replanteo GNSS (R12i)'), ('.csv', '📊 CSV de anomalías'), ('.kml', '🌍 KML (Google Earth)')]
             lst = [(next((l for pre, l in NOM if n.startswith(pre) or n.endswith(pre)), n), p) for n, p in sorted(F.items()) if not n.startswith('Entregables_')]
             cols = st.columns(3)
@@ -354,7 +429,7 @@ Sin DWG no hay coordenadas. La carpeta `Survey_…` (trazas crudas) no se lee: e
             r1, r2, r3, r4 = st.tabs(['🖼️ Figuras', '📋 Tabla', '🗺️ Mapa', '🧾 Registro'])
             with r1:
                 figs = sorted(glob.glob(os.path.join(sal, 'figuras', '*.png')))
-                TIT = {'plano': 'Plano de prospección', 'modelo_3d': 'Modelación 3D', 'pasadas': 'Esquema de pasadas'}
+                TIT = {'plano': 'Plano de prospección', 'modelo_3d': 'Modelación 3D', 'pasadas': 'Esquema de pasadas', 'cliente_dibujo_dxf': 'Planta del DXF', 'cliente_orto_vista': 'Ortofoto: vista general', 'cliente_orto_plano': 'Ortofoto: anomalías'}
                 tit = lambda p: TIT.get(os.path.splitext(os.path.basename(p))[0], os.path.splitext(os.path.basename(p))[0].replace('perfil_', 'Perfiles longitudinales '))
                 if figs:
                     sel = st.selectbox('Figura', figs, format_func=tit, key='sdp_sel_fig'); st.image(sel, width='stretch'); boton_descarga(st, '⬇️ Descargar figura', sel, key='sdp_dl_fig')

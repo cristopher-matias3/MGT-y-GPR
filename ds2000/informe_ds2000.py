@@ -5,7 +5,7 @@ Uso: python3 informe_ds2000.py config.json carpeta_salida
 Genera: informe Word, DXF (planta + perfiles), PDF resumen de imagenes, CSV de anomalias, CSV de replanteo, KML, ZIP y figuras.
 Formato del config y de los puntos: ver references/ds2000.md y ejemplo_km42/.
 """
-import csv, json, math, os, re, shutil, subprocess, sys, tempfile, unicodedata
+import csv, json, math, os, re, shutil, subprocess, sys, tempfile, unicodedata, zipfile
 import numpy as np
 import matplotlib; matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -407,7 +407,15 @@ def main():
     F['perf'] = [(t, ab(fp['perfiles'][t['L'][0]['desc']]), 10) if t['L'][0]['desc'] in fp.get('perfiles', {}) else (t, g, e) for t, g, e in F['perf']]
     out = f'{sal}/Informe_Tecnico_DS2000_{base}.docx'; tit = componer(R, A, cfg, F, out, {}); pg = paginas(out, tit)
     if pg: componer(R, A, cfg, F, out, pg)
-    O = salidas_ds2000.todas(R, A, cfg, F, sal, base, out); print('Archivos:', *[os.path.basename(x) for x in O], sep='\n  ')
+    O = salidas_ds2000.todas(R, A, cfg, F, sal, base, out)
+    if cfg.get('informe_cliente', True):                    # Informe Entrega Cliente (cliente/informe_cliente.py)
+        sys.path.insert(0, os.path.join(os.path.dirname(AQUI), 'cliente')); import informe_cliente as IC
+        S = dict(zip(['informe', 'dxf', 'pdf', 'csv', 'rep', 'kml'], O[:6])); oc = f'{sal}/Informe_Entrega_Cliente_DS2000_{base}.docx'
+        L = IC.generar_km42(IC.desde_ds2000(R, A, cfg, F, raiz, S), oc, cfg['proyecto'], 'Georradar Leica DS-2000', (cfg.get('cliente') or {}).get('encabezado') or 'INFORME ENTREGA CLIENTE DS-2000',
+                        f"Informe Entrega Cliente - Prospección con Georradar Leica DS-2000 - {cfg['proyecto']['sector']}", paginas)
+        with zipfile.ZipFile(O[-1], 'a', zipfile.ZIP_DEFLATED) as q: [q.write(x, os.path.basename(x)) for x in L]
+        O[1:1] = L
+    print('Archivos:', *[os.path.basename(x) for x in O], sep='\n  ')
     print(f"Area {A['area']:.1f} m2 | vertices {len(A['per'])} | anomalias {len(A['ano'])}")
     for t in A.get('tz', {}).values(): print(f"  {t['etiqueta']}: {len(t['L'])} puntos ({len(t['dentro'])} dentro), azimut {t['az']:.1f}, largo {t['L'][-1]['s']:.1f} m, desvio max {t['desv']:.2f} m")
     if paralelos(A): print(f'  separacion entre trazados {paralelos(A):.2f} m')
